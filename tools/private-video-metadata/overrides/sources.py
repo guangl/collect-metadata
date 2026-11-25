@@ -3,6 +3,7 @@
 import html
 import json
 import re
+from urllib.parse import urlencode
 
 
 JAVBUS = "https://www.javbus.com"
@@ -10,6 +11,7 @@ JAVDB = "https://javdb.com"
 R18 = "https://r18.dev/videos/vod/movies/detail/-"
 KANA = re.compile(r"[\u3040-\u30ff\uff66-\uff9d]")
 HAN = re.compile(r"[\u3400-\u9fff]")
+FC2_NUMBER = re.compile(r"FC2[ ._-]*(?:PPV[ ._-]*)?([0-9]{3,10})", re.I)
 
 
 def _clean(text):
@@ -20,12 +22,20 @@ def _same_code(left, right):
     """Compare catalog numbers without case, separators, or numeric padding."""
 
     def normalize(value):
-        match = re.match(r"^([A-Za-z]+)[-_]?0*(\d+)$", (value or "").strip())
+        value = (value or "").strip()
+        if number := fc2_number(value):
+            return f"FC2-PPV-{number}"
+        match = re.match(r"^([A-Za-z]+)[-_]?0*(\d+)$", value)
         if match:
             return f"{match.group(1).upper()}-{int(match.group(2))}"
-        return (value or "").upper()
+        return value.upper()
 
     return normalize(left) == normalize(right)
+
+
+def fc2_number(code):
+    match = FC2_NUMBER.fullmatch(code or "")
+    return match[1] if match else None
 
 
 def _chinese_catalog_text(value):
@@ -121,7 +131,7 @@ def parse_javbus(page_html, code):
 
 
 def fetch_javbus(fetcher, code):
-    status, page = fetcher.get(f"{JAVBUS}/{code}")
+    status, page = fetcher.get(f"{JAVBUS}/{code}", max_retry=1 if fc2_number(code) else 5)
     if status != 200 or not page:
         return None
     return parse_javbus(page, code)
@@ -142,15 +152,17 @@ def _javdb_field(page, *labels):
 
 def javdb_find(fetcher, code):
     """Return the detail path of the exact catalog-number match."""
-    status, page = fetcher.get(f"{JAVDB}/search?q={code}&f=all")
+    number = fc2_number(code)
+    query = {"q": number or code, "f": "all"}
+    if number:
+        query["locale"] = "zh"
+    status, page = fetcher.get(f"{JAVDB}/search?{urlencode(query)}", max_retry=1 if number else 5)
     if status != 200 or not page:
         return None
-    for chunk in page.split('<a href="/v/')[1:]:
-        path = chunk.split('"', 1)[0]
-        head = chunk[:600]
-        for found in re.findall(r"<strong>([A-Za-z0-9\-_]+)</strong>", head):
-            if _same_code(found, code):
-                return f"/v/{path}"
+    for match in re.finditer(r'<a\b[^>]*\bhref="(/v/[A-Za-z0-9]+)"[^>]*>(.*?)</a>', page, re.S):
+        found = re.search(r"<strong\b[^>]*>([^<]+)</strong>", match[2])
+        if found and _same_code(_clean(found[1]), code):
+            return match[1]
     return None
 
 
@@ -158,7 +170,7 @@ def fetch_javdb(fetcher, code):
     path = javdb_find(fetcher, code)
     if not path:
         return None
-    status, page = fetcher.get(f"{JAVDB}{path}?locale=zh")
+    status, page = fetcher.get(f"{JAVDB}{path}?locale=zh", max_retry=1 if fc2_number(code) else 5)
     if status != 200 or not page:
         return None
 
@@ -170,7 +182,7 @@ def fetch_javdb(fetcher, code):
     page_id = _clean(parts[0]) if parts else None
     if not _same_code(page_id, code):
         return None
-    data["dvdid"] = page_id
+    data["dvdid"] = code if fc2_number(code) else page_id
     current_title = _clean(parts[1]) if len(parts) > 1 else code
     original = re.search(r'<[^>]+class="[^"]*\borigin-title\b[^"]*"[^>]*>(.*?)</[^>]+>', match[1], re.S)
     original_title = _clean(original[1]) if original else None

@@ -18,11 +18,12 @@ from .artwork import (
 )
 from .backdrops import publish_sample_backdrops
 from .catalog import VIDEO_EXT, normalize
+from .fc2 import fetch_fc2
 from .filesystem import atomic_write_bytes
-from .intake import intake_tags
+from .intake import fc2_part, intake_tags
 from .nfo import build_nfo, localized_synopsis, supplement_nfo
 from .publisher import fetch_publisher, merge_publisher
-from .sources import fetch_javbus, fetch_javdb, fetch_r18_text, merge_sources
+from .sources import fc2_number, fetch_javbus, fetch_javdb, fetch_r18_text, merge_sources
 
 
 def do_inspect(folders):
@@ -50,12 +51,13 @@ def do_inspect(folders):
 
 def collect_metadata(fetcher, code, *, include_digital=True):
     # Collect the catalog fields before generating any localized display text.
-    bus = fetch_javbus(fetcher, code)
+    official_fc2 = fetch_fc2(fetcher, code) if fc2_number(code) else None
+    bus = fetch_javbus(fetcher, code) if not official_fc2 else None
     db = fetch_javdb(fetcher, code)
-    data = merge_sources(bus, db)
+    data = merge_sources(official_fc2 or bus, db)
     if data:
         data["source"] = "+".join(
-            source for source, found in (("javbus", bus), ("javdb", db)) if found
+            source for source, found in (("fc2", official_fc2), ("javbus", bus), ("javdb", db)) if found
         )
     publisher = fetch_publisher(fetcher, code, include_digital=include_digital)
     data = merge_publisher(data, publisher) or {}
@@ -139,13 +141,25 @@ def _build_sidecars(nfo_path, videos, data, tags, *, force):
     # Translate once so every NFO for this title gets the same synopsis and shares one request.
     synopsis = localized_synopsis(data)
     # A sidecar shared by multiple files cannot carry any single file's runtime.
-    return {
-        path: build_nfo(
-            data, tags, nfo_path.parent.name, measured[items[0]] if len(items) == 1 else {},
-            synopsis=synopsis,
-        )
-        for path, items in groups.items()
-    }
+    multipart = bool(fc2_number(data.get("code")) and len(videos) > 1
+                     and all(fc2_part(video.stem) for video in videos))
+    part_data = {**data, "runtime": None} if multipart else data
+    payloads = {}
+    for path, items in groups.items():
+        info = measured[items[0]] if len(items) == 1 else {}
+        file_tags = tags
+        metadata = data
+        if multipart and path != nfo_path:
+            metadata = part_data
+            file_tags = [*tags, *intake_tags(items[0])]
+            if (info.get("width") or 0) >= 3840:
+                file_tags.append("4K")
+        elif multipart:
+            seconds = [stream.get("duration_seconds") for stream in measured.values()]
+            if all(seconds):
+                info = {"minutes": max(1, sum(seconds) // 60)}
+        payloads[path] = build_nfo(metadata, file_tags, nfo_path.parent.name, info, synopsis=synopsis)
+    return payloads
 
 
 def _sample_urls(samples, alternates):
@@ -245,7 +259,8 @@ def scrape_one(folder, fetcher, args):
         [
             path
             for path in folder.iterdir()
-            if path.is_file() and path.suffix.lower() in VIDEO_EXT
+            if (path.is_file() and not path.is_symlink() and not path.name.startswith(".")
+                and path.suffix.lower() in VIDEO_EXT)
         ],
         key=lambda path: path.name,
     )

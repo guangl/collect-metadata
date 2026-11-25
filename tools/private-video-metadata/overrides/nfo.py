@@ -103,7 +103,7 @@ def build_nfo(data, tags, folder_name, video_info=None, *, synopsis=None):
 
     video_info = video_info or {}
     add(root, "runtime", video_info.get("minutes") or data.get("runtime"))
-    if video_info:
+    if any(video_info.get(key) for key in ("codec_name", "width", "height", "duration_seconds")):
         details = ET.SubElement(ET.SubElement(root, "fileinfo"), "streamdetails")
         video = ET.SubElement(details, "video")
         for key, name in (

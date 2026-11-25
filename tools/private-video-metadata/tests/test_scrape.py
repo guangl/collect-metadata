@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
 
 from javlibrarian import localize, scrape
+from javlibrarian.fc2 import FC2_MARKET, parse_fc2
 from javlibrarian.intake import intake_tags, prepare
 from javlibrarian.nfo import build_nfo
 from javlibrarian.publisher import fetch_publisher
@@ -32,6 +33,19 @@ PAGE = '''
   <a href="https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=idpc00032/tracking">Digital</a>
 </div>
 '''
+FC2_CODE = 'FC2-PPV-1234567'
+FC2_PAGE = '''
+<script type="application/ld+json">
+{"@type":"Product","productID":"1234567","name":"FC2-PPV-1234567 Example",
+ "description":"Original summary.","image":{"url":"https://storage.contents.fc2.com/cover.jpg"}}
+</script>
+<div class="items_article_softDevice"><p>上架时间 : 2026/09/12</p></div>
+<div class="items_article_softDevice"><p>商品ID : FC2 PPV 1234567</p></div>
+<p class="items_article_info">44:02</p>
+<a data-article-seller-name>Example seller</a>
+<a data-article-tag>Example genre</a>
+<a href="//contents-thumbnail2.fc2.com/sample.jpg" data-image-slideshow="sample-images">1</a>
+'''
 
 
 class FakeFetcher:
@@ -43,6 +57,97 @@ class FakeFetcher:
 
 
 class PrivateMetadataTest(TestCase):
+    def test_fc2_uses_verified_official_listing_and_short_javdb_number(self):
+        url = f'{FC2_MARKET}/article/1234567/'
+        detail = f'{JAVDB}/v/matching?locale=zh'
+        fetcher = FakeFetcher({
+            f'{url}?lang=ja': FC2_PAGE,
+            f'{JAVDB}/search?q=1234567&f=all&locale=zh': '''
+                <a href="/v/other"><strong>FC2-12345678</strong></a>
+                <a class="box" href="/v/matching"><strong>FC2-1234567</strong></a>
+            ''',
+            detail: '''
+                <h2 class="title"><strong>FC2-1234567</strong>
+                <strong class="current-title">中文标题</strong>
+                <span class="origin-title">Catalog title</span></h2>
+            ''',
+        })
+        data = scrape.collect_metadata(fetcher, FC2_CODE)
+        self.assertEqual(data['source'], 'fc2+javdb')
+        self.assertEqual(data['website'], url)
+        self.assertEqual((data['code'], data['title'], data['title_cn']), (FC2_CODE, 'Example', '中文标题'))
+        self.assertEqual((data['studio'], data['runtime'], data['digital_release']),
+                         ('Example seller', 44, '2026-09-12'))
+        self.assertEqual(data['cover'], 'https://storage.contents.fc2.com/cover.jpg')
+        self.assertEqual(data['samples'], ['https://contents-thumbnail2.fc2.com/sample.jpg'])
+        self.assertIsNone(parse_fc2(FC2_PAGE.replace('"1234567"', '"1234568"'), FC2_CODE))
+        localized_page = FC2_PAGE.replace('"Original summary."', 'null')
+        localized_page += '<meta name="description" content="Original &amp; verified.">'
+        self.assertEqual(parse_fc2(localized_page, FC2_CODE)['plot'], 'Original & verified.')
+        self.assertNotIn('plot', parse_fc2(localized_page.replace('Original &amp; verified.', FC2_CODE), FC2_CODE))
+        fetcher.pages[detail] = fetcher.pages[detail].replace('FC2-1234567', 'FC2-1234568')
+        self.assertEqual(scrape.collect_metadata(fetcher, FC2_CODE)['source'], 'fc2')
+
+    def test_fc2_parts_share_catalog_but_keep_individual_files_and_runtimes(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp, 'site.com@FC2-1234567')
+            folder.mkdir()
+            names = ['FC2-1234567-A.mp4', 'FC2-PPV-1234567B.mkv', 'FC2-1234567-C.mp4']
+            for name in names:
+                (folder / name).write_bytes(name.encode())
+            (folder / 'FC2-1234567-C.zh.srt').write_bytes(b'subtitles')
+            target = prepare(folder, names)
+            self.assertEqual(target.name, FC2_CODE)
+            self.assertEqual((target / f'{FC2_CODE}-part3.zh.srt').read_bytes(), b'subtitles')
+            for index, suffix in enumerate(('mp4', 'mkv', 'mp4'), 1):
+                self.assertEqual((target / f'{FC2_CODE}-part{index}.{suffix}').read_bytes(),
+                                 names[index - 1].encode())
+            catalog = {'code': FC2_CODE, 'title': 'Example', 'runtime': 44, 'source': 'fc2'}
+            with (
+                patch.object(scrape, 'collect_metadata', return_value=catalog) as collect,
+                patch.object(scrape, 'probe_video', side_effect=[
+                    {'minutes': 3, 'duration_seconds': 200}, {'minutes': 4, 'duration_seconds': 260},
+                    {'minutes': 5, 'duration_seconds': 320},
+                ]),
+            ):
+                result, _ = scrape.scrape_one(target, Mock(), SimpleNamespace(force=False))
+            self.assertEqual(result, 'OK')
+            collect.assert_called_once()
+            for index, minutes in enumerate((3, 4, 5), 1):
+                nfo = ET.parse(target / f'{FC2_CODE}-part{index}.nfo')
+                self.assertEqual(nfo.findtext('num'), FC2_CODE)
+                self.assertEqual(nfo.findtext('runtime'), str(minutes))
+                self.assertNotIn('中文字幕', [tag.text for tag in nfo.findall('tag')])
+            summary = ET.parse(target / 'movie.nfo')
+            self.assertEqual(summary.findtext('runtime'), '13')
+            self.assertIsNone(summary.find('fileinfo'))
+
+    def test_fc2_defers_incomplete_or_duplicate_parts_and_keeps_single_c_subtitle_tag(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp, FC2_CODE)
+            folder.mkdir()
+            first = folder / f'{FC2_CODE}-A.mp4'
+            first.touch()
+            with self.assertRaisesRegex(ValueError, 'Place all FC2 parts'):
+                prepare(folder, [first.name])
+            for suffix in ('-C.mp4', '-part1.mkv'):
+                second = folder / f'{FC2_CODE}{suffix}'
+                second.touch()
+                with self.assertRaisesRegex(ValueError, 'consecutive and unique'):
+                    prepare(folder, [first.name, second.name])
+                self.assertEqual(set(folder.iterdir()), {first, second})
+                second.unlink()
+            first.unlink()
+            attached = folder / f'{FC2_CODE}C.mp4'
+            attached.touch()
+            with self.assertRaisesRegex(ValueError, 'Place all FC2 parts'):
+                prepare(folder, [attached.name])
+            attached.unlink()
+            single = folder / f'{FC2_CODE}-C.mp4'
+            single.touch()
+            prepare(folder, [single.name])
+            self.assertEqual(intake_tags(folder / f'{FC2_CODE}.mp4'), ['中文字幕'])
+
     def test_incoming_video_and_generated_sidecar_use_catalog_number(self):
         with TemporaryDirectory() as temp:
             source = Path(temp, 's169bbs.com@SNOS-384-UC_[4K].MKV')
