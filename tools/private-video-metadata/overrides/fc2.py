@@ -1,15 +1,23 @@
 """Read the official FC2 Content Market metadata for a verified product."""
 
 import json
+import os
 import re
 from html import unescape
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
 
+from PIL import Image
+
+from .artwork import MIN_IMAGE_EDGE, _load_image, download, referer_for
 from .publisher import _date
 from .sources import _clean, _same_code, fc2_number
 
 
 FC2_MARKET = "https://adult.contents.fc2.com"
+# Difference hash of FC2's warning image, which can be served with HTTP 200.
+FC2_NOTICE_HASH = 0xA5EDE9E1BD9ADADA
 
 
 def _image_url(base, value):
@@ -59,6 +67,11 @@ def parse_fc2(page, code):
         data["plot"] = plot
     image = product.get("image")
     data["cover"] = _image_url(url, image.get("url") if isinstance(image, dict) else image)
+    thumbnail = re.search(r'<div\b[^>]*class="items_article_MainitemThumb"[^>]*>(.*?)</div>', page, re.S)
+    if thumbnail:
+        image = re.search(r'<img\b[^>]*\bsrc="([^"]+)"', thumbnail[1])
+        if image:
+            data["cover_preview"] = _image_url(url, image[1])
     samples = re.findall(r'<a\b(?=[^>]*\bdata-image-slideshow="sample-images")[^>]*\bhref="([^"]+)"', page)
     data["samples"] = list(dict.fromkeys(image for value in samples if (image := _image_url(url, value))))
     seller = re.search(r'<a\b[^>]*\bdata-article-seller-name\b[^>]*>(.*?)</a>', page, re.S)
@@ -84,3 +97,30 @@ def fetch_fc2(fetcher, code):
     # Other site languages can omit the original description.
     status, page = fetcher.get(f"{FC2_MARKET}/article/{number}/?lang=ja", max_retry=1)
     return parse_fc2(page, code) if status == 200 and page else None
+
+
+def is_fc2_notice(path):
+    image = _load_image(path)
+    if image is None:
+        return False
+    with image, image.convert("L") as gray, gray.resize((9, 8), Image.Resampling.LANCZOS) as scaled:
+        pixels = scaled.tobytes()
+    signature = sum(
+        (pixels[row * 9 + col] > pixels[row * 9 + col + 1]) << (row * 8 + col)
+        for row in range(8)
+        for col in range(8)
+    )
+    return (signature ^ FC2_NOTICE_HASH).bit_count() <= 5
+
+
+def download_fc2_artwork(fetcher, urls, destination, website):
+    """Use official FC2 image links without publishing its warning placeholder."""
+    with TemporaryDirectory(prefix=".fc2-artwork-", dir=destination.parent) as temp:
+        staged = Path(temp, destination.name)
+        for url in dict.fromkeys(filter(None, urls)):
+            host = urlsplit(url).hostname or ""
+            referer = website if host.endswith(".fc2.com") else referer_for(url)
+            if download(fetcher, url, staged, referer=referer, min_edge=MIN_IMAGE_EDGE) and not is_fc2_notice(staged):
+                os.replace(staged, destination)
+                return True
+    return False

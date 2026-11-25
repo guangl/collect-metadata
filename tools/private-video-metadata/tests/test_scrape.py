@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,8 @@ from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
+
+from PIL import Image, PngImagePlugin
 
 from javlibrarian import localize, scrape
 from javlibrarian.fc2 import FC2_MARKET, parse_fc2
@@ -42,6 +45,7 @@ FC2_PAGE = '''
 <div class="items_article_softDevice"><p>上架时间 : 2026/09/12</p></div>
 <div class="items_article_softDevice"><p>商品ID : FC2 PPV 1234567</p></div>
 <p class="items_article_info">44:02</p>
+<div class="items_article_MainitemThumb"><span><img src="//contents-thumbnail2.fc2.com/cover-preview.jpg"></span></div>
 <a data-article-seller-name>Example seller</a>
 <a data-article-tag>Example genre</a>
 <a href="//contents-thumbnail2.fc2.com/sample.jpg" data-image-slideshow="sample-images">1</a>
@@ -79,6 +83,7 @@ class PrivateMetadataTest(TestCase):
         self.assertEqual((data['studio'], data['runtime'], data['digital_release']),
                          ('Example seller', 44, '2026-09-12'))
         self.assertEqual(data['cover'], 'https://storage.contents.fc2.com/cover.jpg')
+        self.assertEqual(data['cover_preview'], 'https://contents-thumbnail2.fc2.com/cover-preview.jpg')
         self.assertEqual(data['samples'], ['https://contents-thumbnail2.fc2.com/sample.jpg'])
         self.assertIsNone(parse_fc2(FC2_PAGE.replace('"1234567"', '"1234568"'), FC2_CODE))
         localized_page = FC2_PAGE.replace('"Original summary."', 'null')
@@ -87,6 +92,33 @@ class PrivateMetadataTest(TestCase):
         self.assertNotIn('plot', parse_fc2(localized_page.replace('Original &amp; verified.', FC2_CODE), FC2_CODE))
         fetcher.pages[detail] = fetcher.pages[detail].replace('FC2-1234567', 'FC2-1234568')
         self.assertEqual(scrape.collect_metadata(fetcher, FC2_CODE)['source'], 'fc2')
+
+    def test_fc2_replaces_the_notice_with_the_official_preview_and_skips_notice_samples(self):
+        # Small brightness grid with the observed warning image fingerprint.
+        pixels = bytes.fromhex(
+            '5b73434a444243403da5d7aeb9522490811e7ba26671472e32915c373253524643347'
+            'e6639364d51595c58301f332e58605e6c5524232f286b66626c59402e2a26413c3c3e353927'
+        )
+        notice, valid = BytesIO(), BytesIO()
+        png_info = PngImagePlugin.PngInfo()
+        png_info.add_text('Test padding', 'x' * 1024)
+        Image.frombytes('L', (9, 8), pixels).save(notice, 'PNG', pnginfo=png_info)
+        Image.new('RGB', (320, 320), 'navy').save(valid, 'JPEG')
+        primary = 'https://storage.contents.fc2.com/cover.jpg'
+        preview = 'https://contents-thumbnail2.fc2.com/cover-preview.jpg'
+        sample = 'https://contents-thumbnail2.fc2.com/sample.jpg'
+        website = f'{FC2_MARKET}/article/1234567/'
+        fetcher = Mock(wraps=FakeFetcher({primary: notice.getvalue(), preview: valid.getvalue(), sample: valid.getvalue()}))
+        data = {'source': 'fc2', 'website': website, 'cover': primary, 'cover_preview': preview,
+                'samples': [primary, sample]}
+        with TemporaryDirectory() as temp, patch('javlibrarian.fc2.MIN_IMAGE_EDGE', 1):
+            folder = Path(temp)
+            images = scrape._write_artwork(folder, fetcher, FC2_CODE, data)
+            self.assertEqual((folder / 'fanart.jpg').read_bytes(), valid.getvalue())
+            self.assertEqual((folder / 'landscape.jpg').read_bytes(), valid.getvalue())
+            self.assertIn('poster(crop)', images)
+            self.assertEqual([p.name for p in (folder / 'Samples').iterdir()], ['sample2.jpg'])
+            self.assertTrue(all(call.kwargs.get('referer') == website for call in fetcher.get.call_args_list))
 
     def test_fc2_parts_share_catalog_but_keep_individual_files_and_runtimes(self):
         with TemporaryDirectory() as temp:
@@ -102,7 +134,8 @@ class PrivateMetadataTest(TestCase):
             for index, suffix in enumerate(('mp4', 'mkv', 'mp4'), 1):
                 self.assertEqual((target / f'{FC2_CODE}-part{index}.{suffix}').read_bytes(),
                                  names[index - 1].encode())
-            catalog = {'code': FC2_CODE, 'title': 'Example', 'runtime': 44, 'source': 'fc2'}
+            catalog = {'code': FC2_CODE, 'title': 'Example', 'runtime': 44, 'source': 'fc2',
+                       'website': f'{FC2_MARKET}/article/1234567/'}
             with (
                 patch.object(scrape, 'collect_metadata', return_value=catalog) as collect,
                 patch.object(scrape, 'probe_video', side_effect=[

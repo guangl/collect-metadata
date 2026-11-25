@@ -18,7 +18,7 @@ from .artwork import (
 )
 from .backdrops import publish_sample_backdrops
 from .catalog import VIDEO_EXT, normalize
-from .fc2 import fetch_fc2
+from .fc2 import download_fc2_artwork, fetch_fc2
 from .filesystem import atomic_write_bytes
 from .intake import fc2_part, intake_tags
 from .nfo import build_nfo, localized_synopsis, supplement_nfo
@@ -173,10 +173,18 @@ def _write_artwork(folder, fetcher, code, data):
     alternate_samples = data.get("samples_alt", [])
     fanart = folder / "fanart.jpg"
     poster = folder / "poster.jpg"
+    from_fc2 = "fc2" in data["source"].split("+")
 
-    has_fanart = download_with_alt(
-        fetcher, data.get("cover"), data.get("cover_alt"), fanart
-    )
+    def download_image(url, alternate, destination):
+        if from_fc2:
+            return download_fc2_artwork(fetcher, (url, alternate), destination, data["website"])
+        return download_with_alt(fetcher, url, alternate, destination)
+
+    if from_fc2:
+        covers = (data.get("cover"), data.get("cover_preview"), data.get("cover_alt"), *samples)
+        has_fanart = download_fc2_artwork(fetcher, covers, fanart, data["website"])
+    else:
+        has_fanart = download_image(data.get("cover"), data.get("cover_alt"), fanart)
     if has_fanart:
         images.append("fanart")
         thumbnail = folder / "landscape.jpg"
@@ -189,7 +197,7 @@ def _write_artwork(folder, fetcher, code, data):
             downloaded = []
             for index, (sample, alternate) in enumerate(_sample_urls(samples, alternate_samples), 1):
                 path = temporary / f"s{index:02d}.jpg"
-                if download_with_alt(fetcher, sample, alternate, path):
+                if download_image(sample, alternate, path):
                     downloaded.append(path)
 
             selected, note = pick_sample_poster(
@@ -223,12 +231,7 @@ def _write_artwork(folder, fetcher, code, data):
             sample_directory.mkdir(exist_ok=True)
             downloaded_count = 0
             for index, (sample, alternate) in enumerate(_sample_urls(samples, alternate_samples), 1):
-                if download_with_alt(
-                    fetcher,
-                    sample,
-                    alternate,
-                    sample_directory / f"sample{index}.jpg",
-                ):
+                if download_image(sample, alternate, sample_directory / f"sample{index}.jpg"):
                     downloaded_count += 1
             if downloaded_count:
                 images.append(f"samples×{downloaded_count}")
