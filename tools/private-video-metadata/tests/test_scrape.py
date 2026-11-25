@@ -428,6 +428,78 @@ class PrivateMetadataTest(TestCase):
             title = '最強ヒロインのパイズリと手コキ'
             self.assertEqual(localize.title_chinese(title), title)
 
+    def test_remote_title_fallback_preserves_terms_and_is_shared_by_sidecars(self):
+        code = 'SNOS-524'
+        source = '新人NO.1 STYLE 雪野緋七の26歳AVデビュー'
+        catalog = {'code': code, 'title': source, 'actors': [{'name': '雪野緋七'}], 'source': 'publisher'}
+        response = Mock()
+        response.read.return_value = json.dumps({
+            'translations': [json.dumps({'title': '新人[K1]：[K2][K3]岁出道'}, ensure_ascii=False)],
+        }).encode()
+        with TemporaryDirectory() as temp:
+            folder = Path(temp, code)
+            folder.mkdir()
+            (folder / f'{code}.mp4').touch()
+            token = Path(temp, 'token')
+            token.write_text('example', encoding='utf-8')
+            with (
+                patch.dict('os.environ', {'PRIVATE_METADATA_TRANSLATION_URL': 'http://bridge:7100/translate',
+                                          'PRIVATE_METADATA_TRANSLATION_TOKEN_FILE': str(token)}),
+                patch.object(localize, 'title_chinese', side_effect=lambda value: value),
+                patch.object(localize, 'urlopen', return_value=nullcontext(response)) as request,
+                patch.object(scrape, 'collect_metadata', return_value=catalog),
+                patch.object(scrape, 'probe_video', return_value={}),
+            ):
+                status, _ = scrape.scrape_one(folder, Mock(), SimpleNamespace(force=False))
+            self.assertEqual(status, 'OK')
+            request.assert_called_once()
+            self.assertEqual(json.loads(request.call_args.args[0].data), {
+                'kind': 'title', 'target_language': 'zh', 'texts': ['新人[K1] [K2]の[K3]歳AVデビュー'],
+            })
+            for name in ('movie.nfo', f'{code}.nfo'):
+                nfo = ET.parse(folder / name)
+                self.assertEqual(nfo.findtext('title'), 'SNOS-524 新人NO.1 STYLE：雪野绯七26岁出道')
+                self.assertEqual(nfo.findtext('originaltitle'), source)
+
+    def test_title_fallback_rejects_invalid_responses(self):
+        source = '26歳のデビュー'
+        candidates = (
+            '{"title":"出道"}', '{"title":"[K1]岁出道 [K1]"}',
+            '{"title":"[K1]岁出道 99"}', '{"title":"[K1]さい出道"}',
+            '{"title":"译文：[K1]岁出道"}', '{"title":"我无法翻译[K1]岁出道"}',
+            '{"title":"[K1]岁出道","title":"[K1]岁出道"}', '译文不是 JSON',
+        )
+        for candidate in candidates:
+            with (
+                self.subTest(candidate=candidate),
+                patch.object(localize, 'request_translation', return_value=candidate),
+                self.assertLogs(localize.LOGGER, level='WARNING'),
+            ):
+                self.assertIsNone(localize.translate_title_remote(source, ()))
+
+    def test_title_fallback_preserves_title_glossary_after_normalizing_halfwidth_kana(self):
+        response = '{"title":"[K1]的[K2]岁店员"}'
+        with patch.object(localize, 'request_translation', return_value=response) as request:
+            self.assertEqual(localize.translate_title_remote('ｺﾝｶﾌｪ嬢の18歳', ()), '主题咖啡馆的18岁店员')
+        request.assert_called_once_with('[K1]嬢の[K2]歳', title=True)
+
+    def test_title_fallback_retries_one_invalid_response(self):
+        values = ('{"title":"出道"}', '{"title":"[K1]岁出道"}')
+        with patch.object(localize, 'request_translation', side_effect=values) as request:
+            self.assertEqual(localize.translate_title_remote('26歳のデビュー', ()), '26岁出道')
+        self.assertEqual(request.call_count, 2)
+
+    def test_title_fallback_is_skipped_when_local_or_catalog_translation_succeeds(self):
+        text = '青春のタイトル'
+        with (
+            patch.object(localize, 'title_chinese', return_value='青春的标题'),
+            patch.object(localize, 'request_translation') as request,
+        ):
+            self.assertEqual(localize.localize_title(text, text, None, (), allow_remote=True), '青春的标题')
+            self.assertEqual(localize.localize_title('青春的中文標題', text, None, (), catalog_title=True,
+                                                     allow_remote=True), '青春的中文标题')
+        request.assert_not_called()
+
     def test_publisher_rejects_a_different_catalog_number(self):
         page = PAGE.replace('IDPC032</p>', 'IDPC033</p>') + '<p><span>DVD</span>IDPC032</p>'
         self.assertIsNone(fetch_publisher(FakeFetcher({OFFICIAL: page}), 'IDPC-032'))

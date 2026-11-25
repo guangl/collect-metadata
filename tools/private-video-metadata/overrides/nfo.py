@@ -4,7 +4,7 @@ import re
 from xml.dom import minidom
 from xml.etree import ElementTree as ET
 
-from .localize import CONVERTER, localize, synopsis_chinese
+from .localize import CONVERTER, localize, localize_title, synopsis_chinese
 from .publisher import official_url
 from .sources import JAVBUS, _same_code
 
@@ -52,7 +52,21 @@ def localized_synopsis(data):
     return None
 
 
-def build_nfo(data, tags, folder_name, video_info=None, *, synopsis=None):
+def strip_code(text, code):
+    text = (text or "").strip()
+    return text[len(code):].strip() if text.upper().startswith(code.upper()) else text
+
+
+def localized_title(data):
+    code = data.get("dvdid") or data["code"]
+    original = strip_code(data.get("title"), code)
+    catalog = strip_code(data.get("title_cn"), code)
+    actors = {actor["name"] for actor in data.get("actors", []) if actor.get("name")}
+    return localize_title(catalog or original, original, data.get("series"), actors,
+                          catalog_title=bool(catalog), allow_remote=True)
+
+
+def build_nfo(data, tags, folder_name, video_info=None, *, synopsis=None, title=None):
     root = ET.Element("movie")
 
     def add(parent, tag, text):
@@ -64,12 +78,8 @@ def build_nfo(data, tags, folder_name, video_info=None, *, synopsis=None):
 
     code = data.get("dvdid") or data.get("code")
 
-    def strip_code(text):
-        text = (text or "").strip()
-        return text[len(code) :].strip() if text.upper().startswith(code.upper()) else text
-
-    original_title = strip_code(data.get("title"))
-    display_title = strip_code(data.get("title_cn")) or original_title
+    original_title = strip_code(data.get("title"), code)
+    display_title = title if title is not None else localized_title(data)
 
     add(root, "title", f"{code} {display_title}".strip())
     add(root, "originaltitle", original_title or display_title)
@@ -143,7 +153,7 @@ def build_nfo(data, tags, folder_name, video_info=None, *, synopsis=None):
     add(root, "source", data.get("source"))
     add(root, "originalfolder", folder_name)
 
-    localize(root, catalog_title=bool(data.get("title_cn")), plot_localized=True)
+    localize(root, plot_localized=True, title_localized=True)
     _add_supplemental_fields(root, data)
     raw = ET.tostring(root, encoding="utf-8")
     return minidom.parseString(raw).toprettyxml(indent="  ", encoding="UTF-8")

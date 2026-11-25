@@ -6,6 +6,7 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
+from unicodedata import normalize as normalize_unicode
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
@@ -33,6 +34,10 @@ MAX_BRIDGE_RESPONSE = 32_000
 MIN_CLAUSE_LENGTH = 6
 MAX_CLAUSE_SPLITS = 3
 KANJI_PAIRS = re.compile(r'(?=([\u3400-\u9fff]{2}))')
+TITLE_PLACEHOLDER = re.compile(r'\[K[0-9]+\]')
+TITLE_ASCII_TERM = r'[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*(?: +[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*)*'
+TITLE_COMMENTARY = re.compile(r'^(?:译文|翻译|说明)[：:]')
+TITLE_GLOSSARY = {'コンカフェ': '主题咖啡馆'}
 GENRE_NAMES = {
     'アクメ・オーガズム': '高潮',
     'おもちゃ': '玩具',
@@ -109,19 +114,22 @@ def translate_synopsis_sentence(text, splits=MAX_CLAUSE_SPLITS):
     return left + separator + right
 
 
-def translate_synopsis_remote(text):
+def request_translation(text, *, title=False):
     endpoint = os.getenv('PRIVATE_METADATA_TRANSLATION_URL')
     token_file = os.getenv('PRIVATE_METADATA_TRANSLATION_TOKEN_FILE')
     if not endpoint or not token_file or len(text.strip()) > 4000:
         return None
+    label = 'Title' if title else 'Synopsis'
     try:
         token = Path(token_file).read_text(encoding='utf-8').strip()
         if not token:
             raise ValueError('Empty translation token')
         # The source is known to be Japanese. The bridge's "zh" target bypasses its
         # Chinese language heuristic, which can misclassify Japanese with many kanji.
-        payload = json.dumps({'target_language': 'zh', 'texts': [text]}, ensure_ascii=False)
-        request = Request(endpoint, data=payload.encode('utf-8'), headers={
+        payload = {'target_language': 'zh', 'texts': [text]}
+        if title:
+            payload['kind'] = 'title'
+        request = Request(endpoint, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'), headers={
             'Authorization': f'Bearer {token}',
             'Content-Type': 'application/json',
         })
@@ -131,18 +139,27 @@ def translate_synopsis_remote(text):
             raise ValueError('Oversized translation response')
         data = json.loads(body)
     except HTTPError as error:
-        LOGGER.warning('Synopsis translation fallback returned HTTP %s.', error.code)
+        LOGGER.warning('%s translation fallback returned HTTP %s.', label, error.code)
         return None
     except (OSError, ValueError):
-        LOGGER.warning('Synopsis translation fallback unavailable.')
+        LOGGER.warning('%s translation fallback unavailable.', label)
         return None
 
     values = data.get('translations') if isinstance(data, dict) else None
     if isinstance(values, list) and len(values) == 1 and isinstance(values[0], str):
-        translated = CONVERTER.convert(values[0].strip())
-        if (valid_synopsis_text(translated) and HAN.search(translated)
-                and not DECLINED_TRANSLATION.match(translated) and len(translated) * 3 >= len(text.strip())):
-            return translated
+        return values[0].strip()
+    LOGGER.warning('%s translation fallback returned no text.', label)
+    return None
+
+
+def translate_synopsis_remote(text):
+    result = request_translation(text)
+    if result is None:
+        return None
+    translated = CONVERTER.convert(result)
+    if (valid_synopsis_text(translated) and HAN.search(translated)
+            and not DECLINED_TRANSLATION.match(translated) and len(translated) * 3 >= len(text.strip())):
+        return translated
     LOGGER.warning('Synopsis translation fallback returned unusable text.')
     return None
 
@@ -221,40 +238,108 @@ def title_chinese(text):
     return ' '.join(translated)
 
 
-def localize(root, *, catalog_title=False, plot_localized=False):
+def translate_title_remote(source, actors, series=None):
+    text = normalize_unicode('NFKC', source)
+    if not text or len(text) > 400 or TITLE_PLACEHOLDER.search(text):
+        return None
+
+    # Protect known names. For names with kana, preserve their existing kanji
+    # and leave the phonetic part for the translator.
+    names = set()
+    for actor in actors:
+        actor = normalize_unicode('NFKC', actor)
+        if actor in text:
+            if KANA.search(actor):
+                names.update(re.findall(r'[\u3400-\u9fff]{2,}', actor))
+            else:
+                names.add(actor)
+    terms = {**TITLE_GLOSSARY, **{name: CONVERTER.convert(name) for name in names}}
+    if series and not KANA.search(series):
+        series = normalize_unicode('NFKC', series).strip()
+        if series:
+            terms[series] = CONVERTER.convert(series)
+    alternatives = [re.escape(term) for term in sorted(terms, key=lambda term: (-len(term), term))]
+    protected_terms = re.compile('|'.join([*alternatives, TITLE_ASCII_TERM]))
+    placeholders = {}
+
+    def replace_term(match):
+        term = match[0]
+        if term not in terms and not re.search(r'[0-9]', term):
+            return term
+        marker = f'[K{len(placeholders) + 1}]'
+        placeholders[marker] = terms.get(term) or CONVERTER.convert(term)
+        return marker
+
+    masked = protected_terms.sub(replace_term, text)
+    for _ in range(2):
+        result = request_translation(masked, title=True)
+        if result is None:
+            return None
+        translated = restore_title(result, text, placeholders)
+        if translated is not None:
+            return translated
+    LOGGER.warning('Title translation fallback returned unusable text.')
+    return None
+
+
+def restore_title(result, source, placeholders):
+    try:
+        # Preserve pairs to reject duplicate JSON keys as well as extra fields.
+        fields = json.loads(result, object_pairs_hook=list)
+    except ValueError:
+        fields = None
+    if (isinstance(fields, list) and len(fields) == 1 and isinstance(fields[0], tuple)
+            and fields[0][0] == 'title' and isinstance(fields[0][1], str)):
+        candidate = CONVERTER.convert(fields[0][1].strip())
+        if (len(candidate) <= 800 and '\n' not in candidate and '\r' not in candidate
+                and not TITLE_COMMENTARY.match(candidate) and not DECLINED_TRANSLATION.match(candidate)
+                and HAN.search(TITLE_PLACEHOLDER.sub('', candidate)) and not re.search(r'[<>]', candidate)
+                and TITLE_PLACEHOLDER.findall(candidate) == list(placeholders)):
+            title = TITLE_PLACEHOLDER.sub(lambda match: placeholders[match[0]], candidate)
+            if valid_synopsis_text(title) and re.findall(r'\d+', title) == re.findall(r'\d+', source):
+                return title
+    return None
+
+
+def localize_title(text, original, series, actors, *, catalog_title=False, allow_remote=False):
+    original_number = numbered_series(original, series)
+    series_title = ''
+    if original_number:
+        series_title = original_number[0] + ' '
+        original = original[original_number.end():].lstrip()
+        display_number = numbered_series(text, series)
+        if display_number and display_number[0].casefold() == original_number[0].casefold():
+            text = text[display_number.end():].lstrip()
+        else:
+            text = original
+            catalog_title = False
+    if catalog_title:
+        return series_title + CONVERTER.convert(text)
+
+    names = '|'.join(re.escape(name) for name in sorted(actors, key=lambda name: (-len(name), name)))
+    parts = re.split(f'({names})', text) if names else [text]
+    localized = [
+        part if part in actors or not part.strip()
+        else part.replace(part.strip(), title_chinese(part.strip()), 1)
+        for part in parts
+    ]
+    if any(KANA.search(part) for part in localized if part not in actors):
+        translated = translate_title_remote(original, actors, series) if allow_remote else None
+        return series_title + (translated or text)
+    return series_title + ''.join(localized)
+
+
+def localize(root, *, catalog_title=False, plot_localized=False, title_localized=False):
     code = (root.findtext('num') or root.findtext('sorttitle') or '').strip()
     actors = {name.text for name in root.findall('actor/name') if name.text}
     title = root.find('title')
-    if title is not None and title.text:
+    if not title_localized and title is not None and title.text:
         prefix = code + ' '
         text = title.text.removeprefix(prefix) if code else title.text
         original = (root.findtext('originaltitle') or text).removeprefix(prefix)
         series = root.findtext('series') or root.findtext('set/name')
-        original_number = numbered_series(original, series)
-        series_title = ''
-        if original_number:
-            series_title = original_number[0] + ' '
-            display_number = numbered_series(text, series)
-            if display_number and display_number[0].casefold() == original_number[0].casefold():
-                text = text[display_number.end():].lstrip()
-            else:
-                text = original[original_number.end():].lstrip()
-                catalog_title = False
-        if catalog_title:
-            translated = CONVERTER.convert(text)
-        else:
-            names = '|'.join(re.escape(name) for name in sorted(actors, key=lambda name: (-len(name), name)))
-            parts = re.split(f'({names})', text) if names else [text]
-            localized = [
-                part if part in actors or not part.strip()
-                else part.replace(part.strip(), title_chinese(part.strip()), 1)
-                for part in parts
-            ]
-            if any(KANA.search(part) for part in localized if part not in actors):
-                translated = text
-            else:
-                translated = ''.join(localized)
-        title.text = ((prefix if code else '') + series_title + translated).strip()
+        translated = localize_title(text, original, series, actors, catalog_title=catalog_title)
+        title.text = (prefix + translated).strip()
     for field in ('plot', 'outline', 'tagline', 'genre', 'tag', 'set/name'):
         if field == 'plot' and plot_localized:
             continue

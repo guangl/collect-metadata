@@ -21,7 +21,7 @@ from .catalog import VIDEO_EXT, normalize
 from .fc2 import download_fc2_artwork, fetch_fc2
 from .filesystem import atomic_write_bytes
 from .intake import fc2_part, intake_tags
-from .nfo import build_nfo, localized_synopsis, supplement_nfo
+from .nfo import build_nfo, localized_synopsis, localized_title, supplement_nfo
 from .publisher import fetch_publisher, merge_publisher
 from .sources import fc2_number, fetch_javbus, fetch_javdb, fetch_r18_text, merge_sources
 
@@ -138,8 +138,9 @@ def _build_sidecars(nfo_path, videos, data, tags, *, force):
         tags.extend(intake_tags(video))
         if (measured[video].get("width") or 0) >= 3840:
             tags.append("4K")
-    # Translate once so every NFO for this title gets the same synopsis and shares one request.
+    # Translate each field once so the movie and per-file NFOs agree.
     synopsis = localized_synopsis(data)
+    title = localized_title(data)
     # A sidecar shared by multiple files cannot carry any single file's runtime.
     multipart = bool(fc2_number(data.get("code")) and len(videos) > 1
                      and all(fc2_part(video.stem) for video in videos))
@@ -158,7 +159,7 @@ def _build_sidecars(nfo_path, videos, data, tags, *, force):
             seconds = [stream.get("duration_seconds") for stream in measured.values()]
             if all(seconds):
                 info = {"minutes": max(1, sum(seconds) // 60)}
-        payloads[path] = build_nfo(metadata, file_tags, nfo_path.parent.name, info, synopsis=synopsis)
+        payloads[path] = build_nfo(metadata, file_tags, nfo_path.parent.name, info, synopsis=synopsis, title=title)
     return payloads
 
 
