@@ -1,0 +1,51 @@
+<Window x:Class="CollectMetadata.MainWindow"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Collect Metadata">
+  <NavigationView x:Name="Navigation" IsSettingsVisible="False" IsBackButtonVisible="Collapsed" SelectionChanged="ChangeSource" OpenPaneLength="190">
+    <NavigationView.MenuItems>
+      <NavigationViewItem Content="本地文件夹" Icon="Folder" Tag="local"/>
+      <NavigationViewItem Content="Emby 媒体库" Icon="Library" Tag="server"/>
+    </NavigationView.MenuItems>
+    <Grid Margin="20" RowSpacing="10">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <TextBlock x:Name="Heading" Style="{StaticResource TitleTextBlockStyle}"/>
+      <Grid Grid.Row="1">
+        <StackPanel x:Name="LocalTools" Spacing="5">
+          <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button Content="选择媒体文件夹…" Click="Scan"/><TextBlock Grid.Column="1" x:Name="FolderName" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          </Grid>
+          <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Button Content="选择输出目录…" Click="PickOutput"/><TextBlock Grid.Column="1" x:Name="Output" Text="请选择 JSON、NFO 和海报的保存位置" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          </Grid>
+        </StackPanel>
+        <StackPanel x:Name="ServerTools" Visibility="Collapsed" Spacing="5">
+          <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="Server" PlaceholderText="Collect Metadata 服务地址" AutomationProperties.Name="服务地址" TextChanged="ServerChanged"/><Button Grid.Column="1" Content="读取媒体库" Click="Connect"/>
+          </Grid>
+          <ComboBox x:Name="Libraries" AutomationProperties.Name="媒体库" SelectionChanged="FilterLibrary"/>
+        </StackPanel>
+      </Grid>
+      <Grid Grid.Row="2" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="Search" AutomationProperties.Name="筛选作品" PlaceholderText="筛选作品" TextChanged="FilterWorks"/>
+        <Button Grid.Column="1" x:Name="Batch" Content="刮削当前结果" Click="CollectAll"/>
+      </Grid>
+      <ListView Grid.Row="3" x:Name="Works" SelectionChanged="SelectWork" AutomationProperties.Name="作品列表">
+        <ListView.ItemTemplate><DataTemplate><StackPanel Padding="2,5">
+          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding Caption}" Opacity=".8" TextWrapping="Wrap"/>
+        </StackPanel></DataTemplate></ListView.ItemTemplate>
+      </ListView>
+      <StackPanel Grid.Row="4" Spacing="6">
+        <ComboBox x:Name="Candidates" Visibility="Collapsed" Header="匹配候选" DisplayMemberPath="Label" SelectionChanged="SelectCandidate" HorizontalAlignment="Stretch"/>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button x:Name="Submit" Click="CollectOne" Content="刮削所选作品"/>
+          <Button x:Name="Reveal" Content="打开结果目录" Click="OpenResult" Visibility="Collapsed"/>
+        </StackPanel>
+      </StackPanel>
+      <TextBlock Grid.Row="5" x:Name="Notice" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+    </Grid>
+  </NavigationView>
+</Window>

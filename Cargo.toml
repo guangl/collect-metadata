@@ -7,7 +7,9 @@ default-run = "collect-metadata"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener"]
+local-folder = []
+native = ["local-folder"]
+desktop = ["local-folder", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 web = ["dep:axum", "dep:jiff", "tokio/net", "tokio/rt-multi-thread"]
 
@@ -20,6 +22,11 @@ required-features = ["desktop"]
 name = "collect-metadata-web"
 path = "src/bin/collect-metadata-web.rs"
 required-features = ["web"]
+
+[[bin]]
+name = "collect-metadata-engine"
+path = "src/bin/collect-metadata-engine.rs"
+required-features = ["native"]
 
 [dependencies]
 axum = { version = "0.8", optional = true }

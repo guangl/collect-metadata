@@ -10,7 +10,7 @@ use crate::{
 
 use super::{BatchItemInput, MatchMode};
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmbyScrapeScope {
     Movie,

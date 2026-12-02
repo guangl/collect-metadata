@@ -24,7 +24,7 @@ pub use folder::{
     FolderBatchResult, FolderPreview, FolderSelection, FolderWorkPreview, MAX_FOLDER_FILES,
     preview_folder,
 };
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub use folder::{scan_folder_paths, scan_native_folder};
 #[cfg(feature = "web")]
 pub use mounted::{browse_mounted_folders, scan_mounted_folder};
@@ -66,7 +66,7 @@ pub enum BatchAction {
     RetryFailed,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 #[derive(Serialize)]
 pub struct FolderWorkResult {
     stage: &'static str,
@@ -226,13 +226,42 @@ impl Outcome {
 }
 
 impl Collector {
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "local-folder")]
     pub async fn scrape_folder_work(
         &self,
         batch: i64,
         row: i64,
         paths: Vec<String>,
         candidate: Option<CandidateChoice>,
+    ) -> Result<FolderWorkResult, String> {
+        let export_plan = self
+            .output_settings()
+            .map(|settings| settings.folder_plan())
+            .transpose()?
+            .flatten();
+        self.collect_folder_work(batch, row, paths, candidate, export_plan).await
+    }
+
+    #[cfg(feature = "native")]
+    pub async fn export_local_work(
+        &self,
+        paths: Vec<String>,
+        candidate: Option<CandidateChoice>,
+        directory: &std::path::Path,
+    ) -> Result<FolderWorkResult, String> {
+        let batch = -((uuid::Uuid::new_v4().as_u128() >> 65) as i64).max(1);
+        let plan = ExportPlan::local_directory(directory)?;
+        self.collect_folder_work(batch, 1, paths, candidate, Some(plan)).await
+    }
+
+    #[cfg(feature = "local-folder")]
+    async fn collect_folder_work(
+        &self,
+        batch: i64,
+        row: i64,
+        paths: Vec<String>,
+        candidate: Option<CandidateChoice>,
+        export_plan: Option<ExportPlan>,
     ) -> Result<FolderWorkResult, String> {
         if batch >= 0 || row <= 0 {
             return Err("本地刮削任务编号无效。".into());
@@ -241,11 +270,6 @@ impl Collector {
         let [item]: [BatchItemInput; 1] = items
             .try_into()
             .map_err(|_| "请选择属于同一作品的视频文件。")?;
-        let export_plan = self
-            .output_settings()
-            .map(|settings| settings.folder_plan())
-            .transpose()?
-            .flatten();
         let claim = Claim {
             id: row,
             batch,

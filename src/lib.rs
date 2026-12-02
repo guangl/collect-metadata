@@ -25,7 +25,7 @@ pub use batch::{
     FolderPreview, FolderSelection, FolderWorkPreview, MAX_FOLDER_FILES, WritebackPreview,
     preview_folder,
 };
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub use batch::{FolderWorkResult, scan_folder_paths, scan_native_folder};
 #[cfg(feature = "web")]
 pub use batch::{AutoScrape, browse_mounted_folders, scan_mounted_folder};

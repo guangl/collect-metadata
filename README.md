@@ -25,6 +25,26 @@ macOS 版未经过 Apple 公证，Windows 安装器未使用商业证书签名�
 
 打开应用后，可以直接选择本地媒体文件夹刮削。使用持久化后台任务和采集历史时，在「设置 → PostgreSQL」连接数据库，详见 [Tauri 桌面版](#tauri-桌面版)。同一版本也提供 [Docker Web 镜像](#docker-web-版) 和 [Emby 插件](#emby-入库自动刮削插件)。已有部署请先查看 [从 v0.9.0 升级](#从-v090-升级)。
 
+### 原生桌面客户端（SwiftUI / WinUI 3）
+
+在「本地文件夹」选择媒体目录和独立的输出目录，选择一部作品或刮削当前筛选结果。有多个匹配时可选择来源、年份和片名。客户端在本机运行随应用分发的 Rust 引擎，从公开在线来源获取资料，按作品输出 JSON、Emby NFO 和可用海报。可在没有 NAS、Emby 和 PostgreSQL 的环境中使用。
+
+在「Emby 媒体库」输入 **Collect Metadata Web 服务地址**，读取分库作品列表，选择作品后可提交服务器刮削批次。完整的分集预览、批次管理和配置界面仍可通过 Web 或 Tauri 桌面版访问。
+
+从仓库根目录构建 macOS 客户端需要 Xcode 和 Rust。脚本默认把应用打包到 `dist/native/Collect Metadata.app`，可传入自定义输出路径。
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer native/macos/build.sh
+```
+
+在 Windows x64 开发机上使用 Rust、MSVC 构建工具和 .NET 8 SDK，运行以下 PowerShell 命令。分发整个发布目录，包括同目录下的 Rust 引擎和 WinUI 运行库。
+
+```powershell
+cargo build --locked --release --no-default-features --features native --bin collect-metadata-engine
+$engine = (Resolve-Path target/release/collect-metadata-engine.exe).Path
+dotnet publish native/windows/CollectMetadata.csproj -c Release "-p:EnginePath=$engine" -o dist/native/windows-x64
+```
+
 ## 采集范围
 
 | 来源 | 可获取的资料 |
