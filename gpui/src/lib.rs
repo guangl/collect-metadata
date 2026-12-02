@@ -22,6 +22,7 @@ mod catalog;
 mod correction;
 mod folders;
 mod manual;
+mod navigation;
 mod records;
 mod settings;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -147,6 +148,7 @@ struct Workspace {
     last_tab: String,
     generation: u64,
     theme_mode: u8,
+    menu_open: bool,
     manual: Entity<gpui_kit::component::input::TextareaState>,
     manual_kind: String,
     history_kind: String,
@@ -240,6 +242,7 @@ impl Workspace {
             last_tab: String::new(),
             generation: 0,
             theme_mode,
+            menu_open: false,
             manual,
             manual_kind: "movie".into(),
             history_kind: String::new(),
@@ -249,6 +252,7 @@ impl Workspace {
         }
     }
     fn go(&mut self, page: Page) {
+        self.menu_open = false;
         if self.page != page {
             self.back.push(self.page.clone());
             self.page = page;
@@ -274,28 +278,6 @@ impl Workspace {
                 handler(s, w, cx);
                 cx.notify()
             }))
-    }
-    fn nav(&self, id: &'static str, title: &'static str, page: Page, cx: &Context<Self>) -> Button {
-        let active = self.page == page
-            || matches!(
-                (&self.page, &page),
-                (Page::Work(_), Page::Catalog) | (Page::Batch(_), Page::Tasks)
-            );
-        let (bg, fg) = if active {
-            (0xd1eaa9, 0xf7ffeb)
-        } else {
-            (0x1c3026, 0xd9e6d9)
-        };
-        self.action(id, title, cx, move |s, _, _| s.go(page.clone()))
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(rgb(bg).into())
-                    .foreground(rgb(fg).into())
-                    .hover(rgb(0x38533c).into())
-                    .active(rgb(0x37533f).into())
-                    .hover_foreground(rgb(0xffffff).into())
-                    .shadow(false),
-            )
     }
     fn fetch(&mut self, path: &str, cx: &mut Context<Self>) -> Option<Rc<Value>> {
         if let Some(value) = self.known.get(path) {
@@ -436,37 +418,7 @@ impl Render for Workspace {
         if gpui_kit::component::Theme::global(cx).mode != mode {
             gpui_kit::component::Theme::change(mode, Some(w), cx);
         }
-        let nav = row()
-            .when(wide, |d| {
-                d.flex_col()
-                    .items_start()
-                    .w(rems(11.0))
-                    .flex_shrink_0()
-                    .h_full()
-            })
-            .p_3()
-            .bg(rgb(0x1c3026))
-            .child(
-                div()
-                    .text_color(rgb(0xeaf3e9))
-                    .font_weight(FontWeight::BOLD)
-                    .child("Collect Metadata"),
-            )
-            .child(self.nav("catalog", "Emby 媒体库", Page::Catalog, cx))
-            .child(self.nav("folder", "文件夹", Page::Folder, cx))
-            .child(self.nav("tasks", "后台任务", Page::Tasks, cx))
-            .child(self.nav("history", "采集历史", Page::History, cx))
-            .child(self.nav("settings", "设置", Page::Settings, cx))
-            .child(self.nav("about", "关于", Page::About, cx))
-            .child(self.action(
-                "theme",
-                ["跟随系统", "浅色外观", "深色外观"][self.theme_mode as usize],
-                cx,
-                |s, _, _| {
-                    s.theme_mode = (s.theme_mode + 1) % 3;
-                    s.backend.theme(Some(s.theme_mode));
-                },
-            ));
+        let nav = self.navigation(wide, w, cx);
         let pane = match self.page.clone() {
             Page::Catalog => self.catalog(w, cx),
             Page::Work(id) => self.work(&id, cx),

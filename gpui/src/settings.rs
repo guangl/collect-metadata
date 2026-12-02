@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::Selectable;
 
 impl Workspace {
     fn field(
@@ -70,6 +71,7 @@ impl Workspace {
             ("languages", "元数据语言"),
             ("postgres", "PostgreSQL"),
             ("ai", "AI"),
+            ("appearance", "外观"),
         ] {
             tabs = tabs.child(self.action(key, title, cx, move |s, _, _| {
                 s.setting = key.into();
@@ -78,6 +80,20 @@ impl Workspace {
             }));
         }
         let mut out = column().child(heading("设置")).child(tabs);
+        if self.setting == "appearance" {
+            let modes = ["跟随系统", "浅色", "深色"];
+            let mut choices = row();
+            for (i, title) in modes.into_iter().enumerate() {
+                choices = choices.child(
+                    self.action(title, title, cx, move |s, _, _| {
+                        s.theme_mode = i as u8;
+                        s.backend.theme(Some(s.theme_mode));
+                    })
+                    .selected(self.theme_mode == i as u8),
+                );
+            }
+            return out.child(heading("外观")).child(choices);
+        }
         let path = format!("/api/settings/{}", self.setting);
         let Some(v) = self.fetch(&path, cx) else {
             return out.child(self.message(&path));

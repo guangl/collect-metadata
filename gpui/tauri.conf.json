@@ -16,6 +16,7 @@
       }
     },
     "resources": {
+      "icons/LICENSE-LUCIDE": "licenses/Lucide.txt",
       "fonts/Noto-OFL.txt": "licenses/Noto-OFL.txt",
       "fonts/OFL.txt": "licenses/IBM-Plex-OFL.txt"
     }

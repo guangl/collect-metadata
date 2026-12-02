@@ -55,7 +55,12 @@ impl Workspace {
             return out
                 .child(heading("Emby 媒体库"))
                 .child("尚无可读取的媒体库")
-                .child(self.nav("setup", "配置 Emby", Page::Settings, cx));
+                .child(self.action("setup", "配置 Emby", cx, |s, _, _| {
+                    s.setting = "emby".into();
+                    s.fields.clear();
+                    s.draft = Value::Null;
+                    s.go(Page::Settings);
+                }));
         }
         let count = libraries
             .iter()
@@ -82,9 +87,7 @@ impl Workspace {
         for (i, l) in libraries.iter().enumerate() {
             let title = format!("{} · {}", label(l, "name"), arr(&l["works"]).len());
             tabs = tabs.child(self.action(format!("lib-{i}"), title, cx, move |s, _, _| {
-                s.library = i;
-                s.offset = 0;
-                s.selected.clear();
+                s.select_library(i);
             }));
         }
         let lib = &libraries[self.library];
@@ -190,7 +193,9 @@ impl Workspace {
                     s.selected.clear()
                 }));
         }
-        out = out.child(tabs).child(tools);
+        out = out
+            .when(w.viewport_size().width < px(900.), |d| d.child(tabs))
+            .child(tools);
         if self.missing && missing.is_none() {
             return out.child(self.message(&missing_path));
         }
