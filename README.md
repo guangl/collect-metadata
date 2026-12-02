@@ -444,6 +444,8 @@ backup_dir="$PWD/collect-metadata-backup-$(date +%Y%m%d-%H%M%S)"
 
 ## Tauri 桌面版
 
+Windows、macOS 和 NAS Web 版共用工作台、主题和响应式布局。桌面版可在未配置 Emby 和 PostgreSQL 时选择本机文件夹，使用本机刮削引擎采集。
+
 先准备 Rust、Node.js 24 或更新版本，以及对应平台的 Tauri 前置依赖。macOS 需要 Xcode 命令行工具，Windows 需要 Visual Studio C++ Build Tools 和 WebView2。[Tauri 前置依赖](https://v2.tauri.app/start/prerequisites/)
 
 ```sh

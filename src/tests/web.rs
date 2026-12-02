@@ -774,6 +774,8 @@ async fn verify_web_routes(test_url: Url) {
         "/style.css",
         "/icon.png",
         "/tmdb-logo.svg",
+        "/fonts/noto-sans-sc.woff2",
+        "/fonts/OFL.txt",
         "/healthz",
         "/readyz",
         "/api/settings/postgres",

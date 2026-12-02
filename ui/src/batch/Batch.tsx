@@ -4,7 +4,7 @@ import {
   importEmbyCatalog, importEmbyItem, importEmbyLibrary, importEmbySelection, isDesktop, overwriteEmby,
   previewMountedFolder, refreshEmbyMetadata,
 } from "../api";
-import { PosterArt } from "../Catalog";
+import { FolderPreviewPanel } from "./FolderPreviewPanel";
 import { errorText, mediaLabels } from "../types";
 import type {
   EmbyLibraryPreview, EmbyScrapeTarget, EmbyWorkPreview, MediaType, StorageStatus,
@@ -244,7 +244,7 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
           {folderSelection && <p className="muted">已选文件夹：<code>{folderSelection.folder}</code></p>}
         {preview && <button className="secondary" type="button" disabled={sourceBusy}
           onClick={() => { setFolderSelection(null); setFolderError(null); }}>取消预览</button>}
-        {folderError && !preview && <p className="batch-error" role="alert">{folderError}</p>}
+        {folderError && <p className="batch-error" role="alert">{folderError}</p>}
         {folderResult?.id === null && <p className="muted" role="status">
           未识别到可刮削的作品。跳过 {folderResult.skipped} 个文件。
         </p>}
@@ -283,26 +283,9 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
       </section>}
       {preview && folderSelection && useLocalFolder && <LocalFolderScrape key={folderSelection.folder}
         folder={folderSelection} busy={sourceBusy} setBusy={setLocalBusy} />}
-      {preview && !useLocalFolder && <section className="mt-5 min-w-0" aria-labelledby="folder-preview-heading">
-        <div className="section-heading items-center">
-          <h2 id="folder-preview-heading">媒体海报预览</h2>
-          <button className="primary" type="button" disabled={preview.works.length === 0 || sourceBusy || storage !== "ready"}
-            onClick={startFolderBatch}>{submitting ? "正在提交…" : "开始刮削元数据"}</button>
-        </div>
-        {folderError && <p className="batch-error" role="alert">{folderError}</p>}
-        <p className="muted" role="status">{`识别到 ${preview.works.length} 部作品，关联 ${preview.files} 个文件，跳过 ${preview.skipped} 个文件。`}</p>
-        {preview.works.length > 0 ?
-          <ul className="poster-grid" role="list" aria-label="待刮削作品">
-            {preview.works.map((work) => <li className="poster-card" key={work.kind + ":" + work.query}>
-              <PosterArt />
-              <div className="poster-caption">
-                <strong title={work.query}>{work.query}</strong>
-                <span>{mediaLabels[work.kind]} · {work.file_count} 个文件</span>
-              </div>
-            </li>)}
-          </ul>
-        : <p className="catalog-empty">未识别到可刮削的作品。请检查视频扩展名、片名或季集编号，也可以手动输入作品。</p>}
-      </section>}
+      {preview && !useLocalFolder && <FolderPreviewPanel preview={preview}
+        disabled={sourceBusy || storage !== "ready"} onStart={startFolderBatch}
+        actionLabel={submitting ? "正在提交…" : "开始刮削元数据"} />}
       {error && <p className="batch-error" role="alert">{error}</p>}
       {aiStatusError && <p className="batch-error" role="alert">{aiStatusError}</p>}
       {hasQueue && <details className="mt-4 text-sm [&>summary]:text-muted">

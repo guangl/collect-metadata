@@ -157,6 +157,19 @@ fn router(collector: Arc<Collector>) -> Router {
             }),
         )
         .route(
+            "/fonts/noto-sans-sc.woff2",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "font/woff2")],
+                    include_bytes!("../../dist/fonts/noto-sans-sc.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/fonts/OFL.txt",
+            get(|| async { include_str!("../../dist/fonts/OFL.txt") }),
+        )
+        .route(
             "/icon.png",
             get(|| async {
                 (

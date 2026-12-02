@@ -2,6 +2,15 @@
 @source "../index.html";
 @source ".";
 
+/* Noto Sans SC, SIL Open Font License. See public/fonts/OFL.txt. */
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/fonts/noto-sans-sc.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 @theme inline {
   --color-canvas: rgb(var(--rgb-canvas));
   --color-header: rgb(var(--rgb-header));
@@ -17,7 +26,7 @@
   --color-success: rgb(var(--rgb-success));
   --color-warning: rgb(var(--rgb-warning));
   --color-danger: rgb(var(--rgb-danger));
-  --font-sans: Inter, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Noto Sans SC", Inter, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", Consolas, "Liberation Mono", monospace;
   --spacing-gutter: clamp(1rem, 3vw, 3rem);
   --container-workspace: 156rem;
@@ -163,7 +172,7 @@
   .rail-controls { @apply flex flex-wrap items-center justify-end gap-1 sm:gap-2; }
   .rail-controls .storage, .rail-controls .theme-control select { @apply min-h-11; background-color: var(--rail-bg); color: var(--rail-muted); border-color: var(--rail-line); }
   .rail-controls .theme-control { color: var(--rail-muted); }
-  .rail-controls .theme-control select { @apply appearance-auto bg-none pe-1; color-scheme: dark; }
+  .rail-controls .theme-control select { --rgb-muted: 175 192 181; color-scheme: dark; }
   .rail-controls .storage-dot { @apply bg-muted; }
   .rail-controls .storage[data-status="ready"] .storage-dot { background: var(--rail-active); }
   .workspace-rail :focus-visible, .library-banner :focus-visible { outline-color: var(--rail-active); }
