@@ -1,40 +1,68 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+@source "../index.html";
+@source ".";
+
+@theme inline {
+  --color-canvas: rgb(var(--rgb-canvas));
+  --color-header: rgb(var(--rgb-header));
+  --color-surface: rgb(var(--rgb-surface));
+  --color-raised: rgb(var(--rgb-raised));
+  --color-line: rgb(var(--rgb-line));
+  --color-muted: rgb(var(--rgb-muted));
+  --color-ink: rgb(var(--rgb-ink));
+  --color-accent: rgb(var(--rgb-accent));
+  --color-accent-hover: rgb(var(--rgb-accent-hover));
+  --color-accent-surface: rgb(var(--rgb-accent-surface));
+  --color-on-accent: rgb(var(--rgb-on-accent));
+  --color-success: rgb(var(--rgb-success));
+  --color-warning: rgb(var(--rgb-warning));
+  --color-danger: rgb(var(--rgb-danger));
+  --font-sans: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", Consolas, "Liberation Mono", monospace;
+  --spacing-gutter: clamp(1rem, 4vw, 2.75rem);
+  --container-workspace: 77.5rem;
+}
+
+@utility grid-cols-posters { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr)); }
+@utility grid-cols-posters-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); }
+@utility grid-cols-library { grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.75rem), 1fr)); }
+@utility grid-cols-library-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.25rem), 1fr)); }
+@utility grid-cols-credits { grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.875rem), 1fr)); }
+@utility grid-cols-credits-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.125rem), 1fr)); }
 
 :root {
-  --color-canvas: 16 21 26;
-  --color-header: 20 28 35;
-  --color-surface: 24 34 43;
-  --color-raised: 32 45 56;
-  --color-line: 50 66 78;
-  --color-muted: 170 185 196;
-  --color-ink: 237 245 248;
-  --color-accent: 128 221 202;
-  --color-accent-hover: 168 235 219;
-  --color-accent-surface: 32 59 59;
-  --color-on-accent: 16 40 34;
-  --color-success: 185 215 142;
-  --color-warning: 241 201 130;
-  --color-danger: 240 169 160;
+  --rgb-canvas: 16 21 26;
+  --rgb-header: 20 28 35;
+  --rgb-surface: 24 34 43;
+  --rgb-raised: 32 45 56;
+  --rgb-line: 50 66 78;
+  --rgb-muted: 170 185 196;
+  --rgb-ink: 237 245 248;
+  --rgb-accent: 128 221 202;
+  --rgb-accent-hover: 168 235 219;
+  --rgb-accent-surface: 32 59 59;
+  --rgb-on-accent: 16 40 34;
+  --rgb-success: 185 215 142;
+  --rgb-warning: 241 201 130;
+  --rgb-danger: 240 169 160;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --color-canvas: 246 247 251;
-  --color-header: 255 255 255;
-  --color-surface: 255 255 255;
-  --color-raised: 239 241 247;
-  --color-line: 220 224 235;
-  --color-muted: 89 101 122;
-  --color-ink: 23 34 56;
-  --color-accent: 77 70 189;
-  --color-accent-hover: 64 57 159;
-  --color-accent-surface: 236 234 253;
-  --color-on-accent: 255 255 255;
-  --color-success: 23 115 83;
-  --color-warning: 140 80 15;
-  --color-danger: 172 58 69;
+  --rgb-canvas: 246 247 251;
+  --rgb-header: 255 255 255;
+  --rgb-surface: 255 255 255;
+  --rgb-raised: 239 241 247;
+  --rgb-line: 220 224 235;
+  --rgb-muted: 89 101 122;
+  --rgb-ink: 23 34 56;
+  --rgb-accent: 77 70 189;
+  --rgb-accent-hover: 64 57 159;
+  --rgb-accent-surface: 236 234 253;
+  --rgb-on-accent: 255 255 255;
+  --rgb-success: 23 115 83;
+  --rgb-warning: 140 80 15;
+  --rgb-danger: 172 58 69;
 }
 
 @layer base {
@@ -132,8 +160,8 @@
   select.field {
     @apply appearance-none truncate bg-no-repeat pe-8 enabled:cursor-pointer enabled:hover:border-muted;
     background-image:
-      linear-gradient(45deg, transparent 50%, rgb(var(--color-muted)) 50%),
-      linear-gradient(135deg, rgb(var(--color-muted)) 50%, transparent 50%);
+      linear-gradient(45deg, transparent 50%, rgb(var(--rgb-muted)) 50%),
+      linear-gradient(135deg, rgb(var(--rgb-muted)) 50%, transparent 50%);
     background-position: right calc(0.75rem + 5px) center, right 0.75rem center;
     background-size: 5px 5px;
   }
@@ -179,7 +207,7 @@
   .movie { @apply min-w-0 rounded-2xl border border-line bg-surface; }
   .work-hero {
     @apply relative isolate grid min-w-0 items-center gap-4 overflow-hidden rounded-t-2xl
-           bg-gradient-to-br from-raised to-canvas p-4
+           bg-linear-to-br/srgb from-raised to-canvas p-4
            sm:grid-cols-[minmax(7rem,24%)_minmax(0,1fr)] sm:gap-7 sm:p-7 lg:p-10;
   }
 
@@ -189,7 +217,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, rgb(var(--color-surface) / 90%), rgb(var(--color-surface) / 55%) 75%), linear-gradient(0deg, rgb(var(--color-surface)), transparent 85%);
+    background: linear-gradient(90deg, rgb(var(--rgb-surface) / 90%), rgb(var(--rgb-surface) / 55%) 75%), linear-gradient(0deg, rgb(var(--rgb-surface)), transparent 85%);
   }
 
   .detail-poster { @apply w-28 max-w-[13.75rem] overflow-hidden rounded-lg shadow-xl shadow-black/50 sm:w-full; }
@@ -223,7 +251,7 @@
     max-height: calc(100dvh - 1rem);
   }
 
-  .work-preview::backdrop { @apply bg-canvas/75 backdrop-blur-sm; }
+  .work-preview::backdrop { @apply bg-canvas/75 backdrop-blur-xs; }
   .scrape-dialog { @apply max-w-[30rem]; }
   .scrape-dialog label[data-selected="true"] { @apply border-accent bg-raised; }
   .work-preview-close { @apply absolute end-2 top-2 z-10 size-11 p-0 text-2xl leading-none sm:end-3 sm:top-3 sm:size-10; }

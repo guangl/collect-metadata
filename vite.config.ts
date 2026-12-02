@@ -1,17 +1,11 @@
 import react from "@vitejs/plugin-react";
-import autoprefixer from "autoprefixer";
-import tailwindcss from "tailwindcss";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   root: "ui",
   base: "./",
-  plugins: [react()],
-  css: {
-    postcss: {
-      plugins: [tailwindcss(), autoprefixer()],
-    },
-  },
+  plugins: [react(), tailwindcss()],
   server: {
     host: "localhost",
     port: 1420,
@@ -20,7 +14,7 @@ export default defineConfig({
   build: {
     outDir: "../dist",
     emptyOutDir: true,
-    target: ["safari15.4", "chrome105"],
+    target: ["safari16.4", "chrome111", "firefox128"],
     rolldownOptions: {
       output: {
         entryFileNames: "app.js",

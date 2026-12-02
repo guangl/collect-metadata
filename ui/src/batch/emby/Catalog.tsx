@@ -145,7 +145,7 @@ function LibraryWorks({ library, canScrape, usesQueue, onScrape, aiConfigured, o
         const missingLabel = missingEpisodeIds?.length ? `缺 ${missingEpisodeIds.length} 集简介` : undefined;
         return <li className="emby-tile relative min-w-0" data-selected={selecting && checked} key={work.id}>
           {selecting ? <label className="absolute inset-0 z-10 cursor-pointer">
-            <span className="absolute end-1.5 top-1.5 flex rounded bg-canvas p-1.5 shadow">
+            <span className="absolute end-1.5 top-1.5 flex rounded-sm bg-canvas p-1.5 shadow-sm">
               <input type="checkbox" aria-label={`选择 ${work.title}`} checked={checked}
                 disabled={!canScrape || (selected.length >= MAX_SELECTION && !checked)}
                 onChange={(event) => {
