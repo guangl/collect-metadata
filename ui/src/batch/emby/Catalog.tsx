@@ -85,8 +85,11 @@ function LibraryWorks({ library, canScrape, usesQueue, onScrape, aiConfigured, o
   return <section className="py-4" aria-labelledby={`emby-library-${library.id}`}>
     <h3 id={`emby-library-${library.id}`} className="sr-only">{library.name}</h3>
     {library.works.length > 0 && <>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <label className="filter grow sm:grow-0">
+      <div className="library-toolbar">
+        <label className="filter library-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.5" /><path d="m15 15 5 5" />
+          </svg>
           <span className="sr-only">搜索片名</span>
           <input className="field min-w-0" type="search" placeholder="搜索片名" value={query}
             onChange={(event) => setQuery(event.target.value)} />
@@ -110,9 +113,10 @@ function LibraryWorks({ library, canScrape, usesQueue, onScrape, aiConfigured, o
           {!selecting && <EmbyScrapeActions target={{ type: "library", id: library.id }} name={library.name}
             canScrape={canScrape} usesQueue={usesQueue} onScrape={onScrape} />}
         </div>
-        {!selecting && (term || missing !== "all") && (!byEpisode || missingEpisodes) &&
-          <span className="muted" role="status">显示 {visible.length} 部</span>}
       </div>
+      {!selecting && (term || missing !== "all") && (!byEpisode || missingEpisodes) &&
+        <p className="mb-3 text-sm text-muted" role="status">显示 {visible.length} 部{missingEpisodes &&
+          ` · 共缺 ${visible.reduce((sum, work) => sum + (missingEpisodes.get(work.id)?.length ?? 0), 0)} 集简介`}</p>}
       {selecting && <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className="muted" role="status">{(!byEpisode || missingEpisodes) && `显示 ${visible.length} 部 · `}已选 {selected.length} 部</span>
         <button className="secondary" type="button"
@@ -165,7 +169,7 @@ function LibraryWorks({ library, canScrape, usesQueue, onScrape, aiConfigured, o
           <span className="emby-tile-caption" aria-hidden="true">
             <strong>{work.title}</strong>
             <span>{[work.year, mediaLabels[work.kind]].filter(Boolean).join(" · ")}</span>
-            {missingLabel && <span className="text-accent">{missingLabel}</span>}
+            {missingLabel && <span className="missing-caption">{missingLabel}</span>}
           </span>
         </li>;
       })}
@@ -182,9 +186,10 @@ export const EmbyCatalog = memo(function EmbyCatalog({ libraries, onOpenBatch, .
   const [selected, setSelected] = useState<{ work: EmbyWorkPreview; library: string; missingEpisodeIds?: string[] }>();
 
   return <div className="min-w-0">
-    <Tabs label="Emby 媒体库" className="mt-3" tabs={libraries.map((library) => ({
+    <Tabs label="Emby 媒体库" className="library-tabs" tabs={libraries.map((library) => ({
       id: library.id,
       label: library.name,
+      count: library.works.length,
       retain: true,
       panelFocusable: library.works.length === 0,
       content: <LibraryWorks library={library} {...controls}

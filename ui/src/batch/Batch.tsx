@@ -220,15 +220,15 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
 
   return (
     <section aria-labelledby="batch-title">
-      <div className="page-heading">
+      <div className="page-heading workspace-heading">
         <h1 id="batch-title">刮削工作台</h1>
+        <fieldset className="media-source" aria-label="媒体来源" disabled={sourceBusy}>
+          <label><input name="media-source" type="radio" checked={source === "emby"}
+            onChange={() => setSelectedSource("emby")} /><span>Emby Server</span></label>
+          <label><input name="media-source" type="radio" checked={source === "folder"}
+            onChange={() => { setSelectedSource("folder"); setFolderError(null); }} /><span>文件夹</span></label>
+        </fieldset>
       </div>
-      <fieldset className="media-source" aria-label="媒体来源" disabled={sourceBusy}>
-        <label><input name="media-source" type="radio" checked={source === "emby"}
-          onChange={() => setSelectedSource("emby")} /><span>Emby Server</span></label>
-        <label><input name="media-source" type="radio" checked={source === "folder"}
-          onChange={() => { setSelectedSource("folder"); setFolderError(null); }} /><span>文件夹</span></label>
-      </fieldset>
       {source === undefined && <p className="catalog-empty" role="status">正在读取 Emby 媒体库…</p>}
       {source === "folder" && <section className="panel batch-form" aria-label="文件夹导入">
           {!isDesktop && <input ref={folderInput} type="file" hidden multiple
@@ -254,10 +254,10 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
         </details>}
       </section>}
       {source === "emby" && <section className="min-w-0 space-y-3" aria-labelledby="emby-catalog-title" aria-busy={!embyResult}>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+        <div className="library-banner">
           <div>
             <h2 id="emby-catalog-title" className="text-xl sm:text-2xl">Emby 媒体库</h2>
-            {libraries && <p className="muted mt-1" role="status">{libraries.length} 个媒体库 · {embyCount} 部作品</p>}
+            {libraries && <p className="library-summary" role="status">{libraries.length} 个媒体库 · {embyCount} 部作品</p>}
           </div>
           {embyResult && (!libraries && !embyError
             ? <button className="secondary" type="button" onClick={onConfigureEmby}>配置 Emby</button>

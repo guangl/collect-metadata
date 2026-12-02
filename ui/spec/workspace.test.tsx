@@ -816,6 +816,7 @@ describe("后台批次", () => {
     expect(screen.queryByText("没有符合筛选条件的作品。")).toBeNull();
     click("重试");
     const work = await screen.findByRole("button", { name: /^已有作品简介.*缺 1 集简介/ });
+    expect(screen.getByText("显示 1 部 · 共缺 1 集简介")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^另一部剧集/ })).toBeNull();
     fireEvent.click(work);
     const detail = screen.getByRole("dialog", { name: "已有作品简介" });

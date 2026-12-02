@@ -55,13 +55,13 @@ export function Settings({ section, onSection, storage, onStorage, onConnected, 
   };
 
   return (
-    <section className="grid min-w-0 gap-x-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start" aria-labelledby="settings-title">
-      <div className="page-heading lg:col-span-full">
+    <section className="min-w-0" aria-labelledby="settings-title">
+      <div className="page-heading">
         <h1 id="settings-title">设置</h1>
         <p>管理资料来源、数据库连接和刮削结果的输出方式。</p>
       </div>
-      <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-line bg-header p-1.5 sm:grid-cols-3 lg:sticky lg:top-3 lg:grid-cols-1" role="tablist" aria-label="设置分类">
-        {sections.map(([id, label], index) => <button className="tab-button lg:justify-start lg:text-start" type="button" role="tab" key={id}
+      <div className="settings-sections" role="tablist" aria-label="设置分类">
+        {sections.map(([id, label], index) => <button className="tab-button" type="button" role="tab" key={id}
           id={"tab-" + id} aria-controls={"panel-" + id} aria-selected={section === id}
           tabIndex={section === id ? 0 : -1} ref={(button) => { buttons.current[index] = button; }}
           onKeyDown={(event) => move(event, index)} onClick={() => onSection(id)}>{label}</button>)}
