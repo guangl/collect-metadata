@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Map, Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 use std::{
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
@@ -80,7 +80,7 @@ fn emit(level: &'static str, event: &'static str, fields: Value) {
     let mut line = Value::Object(record).to_string();
     line.push('\n');
 
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "local-folder")]
     if let Some((directory, lock)) = DESKTOP_LOG.get() {
         if lock
             .lock()
@@ -136,19 +136,19 @@ pub(crate) fn postgres_error(event: &'static str, error: &sqlx::Error) {
     warn(event, json!({ "reason": reason, "sqlstate": sqlstate }));
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 static DESKTOP_LOG: OnceLock<(PathBuf, Mutex<()>)> = OnceLock::new();
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 static FILE_FAILURE: AtomicBool = AtomicBool::new(false);
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 const LOG_SIZE: u64 = 2 * 1024 * 1024;
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub fn init_desktop(directory: PathBuf) {
     let _ = DESKTOP_LOG.set((directory, Mutex::new(())));
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub fn desktop_log_directory() -> Result<&'static Path, String> {
     let (directory, lock) = DESKTOP_LOG.get().ok_or("无法确定日志目录。")?;
     let _guard = lock.lock().map_err(|_| "无法检查日志目录。")?;
@@ -157,7 +157,7 @@ pub fn desktop_log_directory() -> Result<&'static Path, String> {
     Ok(directory)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 fn write_desktop(directory: &Path, line: &[u8]) -> io::Result<()> {
     fs::create_dir_all(directory)?;
     // The file lock also serializes rotation when two app processes are open.
@@ -185,7 +185,7 @@ fn write_desktop(directory: &Path, line: &[u8]) -> io::Result<()> {
         .write_all(line)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -193,7 +193,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub async fn desktop_command<T>(
     command: &'static str,
     code: crate::ErrorCode,
@@ -213,7 +213,7 @@ pub async fn desktop_command<T>(
     .await
 }
 
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(all(test, feature = "local-folder"))]
 mod tests {
     use super::*;
 

@@ -5,11 +5,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "desktop": "cargo run --locked --manifest-path gpui/Cargo.toml --bin collect-metadata-gpui",
+    "desktop:bundle": "node tools/package-gpui-desktop.mjs",
+    "build:gpui-web": "sh tools/build-gpui-web.sh",
+    "dev": "npm run desktop",
+    "build": "npm run build:gpui-web",
     "tauri": "tauri",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "legacy:build": "tsc --noEmit && vite build",
+    "legacy:dev": "vite"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -5,3 +5,5 @@ gen
 .env.*
 dist
 node_modules
+
+gpui/target

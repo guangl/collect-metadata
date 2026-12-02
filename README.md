@@ -6,7 +6,7 @@
 
 **给本地文件夹和 Emby 媒体库用的自托管元数据刮削工具。** 在刮削工作台预览作品并提交采集，在「后台任务」查看进度、结果并导出资料。工作台不移动或改写原视频；Emby 插件另有默认关闭的散文件整理。
 
-[项目站](https://guangl.github.io/collect-metadata/) · [快速上手](#快速上手) · [桌面版](#tauri-桌面版) · [Emby 插件](#emby-入库自动刮削插件) · [更新日志](CHANGELOG.md) · [贡献指南](.github/CONTRIBUTING.md) · [安全报告](.github/SECURITY.md) · [日志与排查](docs/TROUBLESHOOTING.md)
+[项目站](https://guangl.github.io/collect-metadata/) · [快速上手](#快速上手) · [桌面版](#gpui-桌面版) · [Emby 插件](#emby-入库自动刮削插件) · [更新日志](CHANGELOG.md) · [贡献指南](.github/CONTRIBUTING.md) · [安全报告](.github/SECURITY.md) · [日志与排查](docs/TROUBLESHOOTING.md)
 
 - **导入**：自动读取 Emby 全部媒体库，也可扫描本地文件夹、服务端挂载目录或手动输入作品清单。
 - **后台采集**：支持暂停、继续和重试；有多个匹配时可手动确认。任务与历史保存在 PostgreSQL。
@@ -23,7 +23,7 @@
 
 macOS 版未经过 Apple 公证，Windows 安装器未使用商业证书签名。请从本仓库下载，并可用 GitHub Release 资产旁显示的 SHA-256 摘要校验。
 
-打开应用后，可以直接选择本地媒体文件夹刮削。使用持久化后台任务和采集历史时，在「设置 → PostgreSQL」连接数据库，详见 [Tauri 桌面版](#tauri-桌面版)。同一版本也提供 [Docker Web 镜像](#docker-web-版) 和 [Emby 插件](#emby-入库自动刮削插件)。已有部署请先查看 [从 v0.9.0 升级](#从-v090-升级)。
+打开应用后，可以直接选择本地媒体文件夹刮削。使用持久化后台任务和采集历史时，在「设置 → PostgreSQL」连接数据库，详见 [GPUI 桌面版](#gpui-桌面版)。同一版本也提供 [Docker Web 镜像](#docker-web-版) 和 [Emby 插件](#emby-入库自动刮削插件)。已有部署请先查看 [从 v0.9.0 升级](#从-v090-升级)。
 
 ## 采集范围
 
@@ -310,13 +310,13 @@ MCP 可以查询公开候选和 Emby 媒体库、筛缺资料、提交普通或 
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/bin/` | Tauri 桌面端和 Axum Web 端入口 |
+| `src/bin/` | Axum Web 服务与工作台 API |
 | `src/collect/` | 采集流程、番号识别和元数据模型 |
 | `src/batch/` | 批次操作和后台并发工作进程 |
 | `src/providers/av/` | AV 番号来源 |
 | `src/providers/media/` | 电影和剧集来源 |
 | `src/storage/` | PostgreSQL 快照、历史查询和持久化任务队列 |
-| `ui/src/batch/` | 批量采集界面与任务进度 |
+| `gpui/src/` | 桌面与浏览器共用的 GPUI 工作台 |
 
 ## 测试
 
@@ -325,7 +325,6 @@ GitHub CI 在推送 `main` 或提交 PR 时运行前端测试与构建、Rust �
 Emby 核心业务的合计行覆盖率门槛为 95%，覆盖自动入库处理、来源匹配、元数据写回和 NFO 生成。核心测试使用本地模拟来源和内存持久化替身，无需 PostgreSQL。检查脚本按可执行行数汇总覆盖率。[核心覆盖率检查](tools/check_core_coverage.py)
 
 ```sh
-npm run build
 env -u DATABASE_URL -u PGHOST -u COLLECT_METADATA_TEST_POSTGRES \
   cargo llvm-cov --locked --no-default-features --features web \
   --lib --bin collect-metadata-web --json --summary-only --output-path /tmp/collect-metadata-coverage.json \
@@ -343,7 +342,7 @@ EMBY_SYNC_TOKEN=fixture-key cargo test --locked --no-default-features --features
 Rust 的完整覆盖率检查还包含 PostgreSQL 集成测试及实际来源采集。运行前设置 `COLLECT_METADATA_TEST_POSTGRES`（连接账户需有建 schema 权限）和 `TMDB_READ_ACCESS_TOKEN`，并确保能连接测试使用的公开来源。
 
 ```sh
-npm run build
+npm run legacy:build
 cargo llvm-cov clean --workspace
 EMBY_SYNC_TOKEN=fixture-key cargo llvm-cov --locked --all-features --summary-only --fail-under-lines 85 -- --include-ignored --test-threads=1
 ```
@@ -374,7 +373,8 @@ docker compose up -d --build
 直接运行 Web 服务器时，如需后台任务或采集历史，可通过 `DATABASE_URL` 或标准 `PGHOST`、`PGPORT`、`PGDATABASE`、`PGUSER`、`PGPASSWORD` 连接已有 PostgreSQL。配置数据库后，应用启动时会创建 `collect_metadata_snapshots` 表。每次有结果的采集写入一条 JSONB 快照，重新采集会新增记录。不要将应用或数据库端口直接暴露在公网，详见 [安全说明](.github/SECURITY.md)。
 
 ```sh
-npm ci
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130
 npm run build
 cargo run --locked --no-default-features --features web --bin collect-metadata-web
 ```
@@ -442,25 +442,24 @@ backup_dir="$PWD/collect-metadata-backup-$(date +%Y%m%d-%H%M%S)"
 
 核对历史、批次、设置和输出文件，再切换实际部署。恢复到原服务前，请先备份当前服务的数据库和配置。
 
-## Tauri 桌面版
+## GPUI 桌面版
 
 Windows、macOS 和 NAS Web 版共用工作台、主题和响应式布局。桌面版可在未配置 Emby 和 PostgreSQL 时选择本机文件夹，使用本机刮削引擎采集。
 
-先准备 Rust、Node.js 24 或更新版本，以及对应平台的 Tauri 前置依赖。macOS 需要 Xcode 命令行工具，Windows 需要 Visual Studio C++ Build Tools 和 WebView2。[Tauri 前置依赖](https://v2.tauri.app/start/prerequisites/)
+桌面程序直接运行 GPUI，浏览器运行同一套 Rust 界面编译出的 WebAssembly。桌面开发需要 Rust，macOS 使用 Xcode，Windows 使用 Visual Studio C++ Build Tools 和 Windows SDK。
+
+```sh
+cargo run --locked --manifest-path gpui/Cargo.toml
+```
+
+桌面打包还需要 Node.js。安装包位于 `target/gpui-bundle/<目标平台>/release/bundle/`。
 
 ```sh
 npm ci
-npm run tauri -- dev
-```
-
-在对应平台打包，可在 `target/<目标平台>/release/bundle/` 找到产物。
-
-```sh
-# macOS（Apple Silicon）
-npm run tauri -- build --target aarch64-apple-darwin --bundles dmg
-
-# Windows（x64）
-npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis
+# macOS Apple Silicon
+npm run desktop:bundle -- aarch64-apple-darwin dmg
+# Windows x64
+npm run desktop:bundle -- x86_64-pc-windows-msvc nsis
 ```
 
 桌面版无需连接数据库即可刮削本地文件夹。需要将任务留在后台运行、继续已有批次或查看采集历史时，可以连接 PostgreSQL。在「设置」的「PostgreSQL」中粘贴连接地址，点击「测试连接并保存」。也可在启动前设置 `DATABASE_URL`，或在下列路径写入一行连接串。环境变量优先。Web 和桌面版都可以从「设置」测试当前数据库，Web 的连接地址由服务端环境变量提供。

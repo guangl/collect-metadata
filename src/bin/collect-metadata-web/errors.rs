@@ -11,7 +11,7 @@ use std::time::Instant;
 
 pub(super) type ApiError = (StatusCode, Extension<ErrorCode>, Json<AppError>);
 
-pub(super) async fn api_diagnostics(request: Request, next: Next) -> Response {
+pub(crate) async fn api_diagnostics(request: Request, next: Next) -> Response {
     if !request.uri().path().starts_with("/api/") {
         return next.run(request).await;
     }

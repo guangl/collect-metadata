@@ -9,7 +9,10 @@
 ```sh
 npm ci
 npm run test:coverage
-npm run build
+npm run legacy:build
+rustup target add wasm32-unknown-unknown
+cargo check --locked --manifest-path gpui/Cargo.toml --target wasm32-unknown-unknown --lib
+cargo test --locked --manifest-path gpui/Cargo.toml
 cargo test --locked --all-features
 ```
 
