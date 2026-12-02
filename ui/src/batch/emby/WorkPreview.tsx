@@ -161,7 +161,7 @@ export function EmbyWorkPreviewDialog({ work, library, missingEpisodeIds, onClos
     onOpenBatch(id);
   }
 
-  return <dialog className="work-preview" aria-labelledby={selected ? episodeTitle : title} ref={dialog}
+  return <dialog className="work-preview media-detail" aria-labelledby={selected ? episodeTitle : title} ref={dialog}
     onCancel={(event) => { event.preventDefault(); close(); }}
     onPointerDown={(event) => { pressedBackdrop.current = clickedBackdrop(event); }}
     onClick={(event) => {

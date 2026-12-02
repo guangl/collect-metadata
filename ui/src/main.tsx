@@ -73,7 +73,7 @@ function WorkspaceHeader({ view, setView, storage, openStorage, theme, setTheme 
 
 function About({ onError }: { onError: (message: string) => void }) {
   return (
-    <section aria-labelledby="about-title">
+    <section className="max-w-form-page" aria-labelledby="about-title">
       <div className="page-heading">
         <h1 id="about-title">关于 Collect Metadata</h1>
         <p>为媒体库批量采集、整理并导出元数据。</p>

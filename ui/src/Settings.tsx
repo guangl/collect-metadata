@@ -55,7 +55,7 @@ export function Settings({ section, onSection, storage, onStorage, onConnected, 
   };
 
   return (
-    <section className="min-w-0" aria-labelledby="settings-title">
+    <section className="min-w-0 max-w-form-page" aria-labelledby="settings-title">
       <div className="page-heading">
         <h1 id="settings-title">设置</h1>
         <p>管理资料来源、数据库连接和刮削结果的输出方式。</p>

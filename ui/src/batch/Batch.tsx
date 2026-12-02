@@ -219,7 +219,7 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
   }, [queueEmby, onNotice, storage]);
 
   return (
-    <section aria-labelledby="batch-title">
+    <section className={source === "folder" ? "max-w-form-page" : undefined} aria-labelledby="batch-title">
       <div className="page-heading workspace-heading">
         <h1 id="batch-title">刮削工作台</h1>
         <fieldset className="media-source" aria-label="媒体来源" disabled={sourceBusy}>

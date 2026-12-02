@@ -20,13 +20,14 @@
   --font-sans: Inter, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", Consolas, "Liberation Mono", monospace;
   --spacing-gutter: clamp(1rem, 3vw, 3rem);
-  --container-workspace: 87rem;
+  --container-workspace: 156rem;
+  --container-form-page: 70rem;
 }
 
 @utility grid-cols-posters { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr)); }
-@utility grid-cols-posters-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); }
+@utility grid-cols-posters-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(9.5rem, 9%, 15rem)), 1fr)); }
 @utility grid-cols-library { grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.75rem), 1fr)); }
-@utility grid-cols-library-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.25rem), 1fr)); }
+@utility grid-cols-library-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(8.25rem, 7.5%, 12rem)), 1fr)); }
 @utility grid-cols-credits { grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.875rem), 1fr)); }
 @utility grid-cols-credits-wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.125rem), 1fr)); }
 
@@ -69,6 +70,8 @@
   html {
     @apply bg-canvas font-sans text-ink;
     color-scheme: dark;
+    /* Grow rem-based controls on wide logical viewports, including unscaled 4K. */
+    font-size: clamp(100%, calc(50% + 0.5vw), 150%);
     font-synthesis: none;
     scrollbar-gutter: stable;
   }
@@ -342,6 +345,9 @@
            sm:w-[calc(100%-2rem)] sm:rounded-2xl;
     max-height: calc(100dvh - 1rem);
   }
+  .work-preview.media-detail, .detail-dialog {
+    max-width: clamp(55rem, 58vw, 68rem);
+  }
   .detail-dialog::backdrop { @apply bg-black/45; }
   .detail-bar { @apply sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-surface px-3 py-2 text-sm font-semibold sm:px-6; }
   .detail-close { @apply size-10 p-0; }
@@ -378,6 +384,10 @@
   .episode-art { @apply aspect-video; }
   .credit-art img, .episode-art img, .poster-art img { @apply absolute inset-0 block size-full bg-surface object-cover; }
 
+  .season-episode-grid {
+    @apply grid gap-1;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 27rem), 1fr));
+  }
   .episode-preview {
     @apply grid min-h-11 w-full grid-cols-[clamp(4.5rem,22vw,9.75rem)_minmax(0,1fr)_auto] items-center
            gap-2 rounded-lg p-1.5 text-start hover:bg-raised sm:gap-3;
