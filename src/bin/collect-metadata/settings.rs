@@ -1,58 +1,24 @@
 use collect_metadata::{
-    AppError, BangumiStatus, Collector, EmbyInput, EmbySettingsView, ErrorCode,
-    LanguageSettingsView, OutputOptions, OutputSettingsView, TmdbStatus, diagnostics,
+    AppError, BangumiStatus, EmbyInput, EmbySettingsView, ErrorCode, LanguageSettingsView,
+    OutputOptions, OutputSettingsView, TmdbStatus, diagnostics,
 };
-use std::{env, fs, io::Write, sync::Arc};
+use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use super::{DesktopState, Runtime};
+use super::DesktopState;
 
 #[tauri::command]
 pub(crate) async fn configure_database(
     state: State<'_, DesktopState>,
     url: String,
 ) -> Result<(), AppError> {
-    let work = async {
-        let _config = state.config_lock.lock().await;
-        if env::var("DATABASE_URL")
-            .ok()
-            .is_some_and(|value| !value.trim().is_empty())
-            || env::var_os("PGHOST").is_some()
-        {
-            return Err("当前使用环境变量配置 PostgreSQL，请修改环境变量后重新启动。".into());
-        }
-        let url = url.trim();
-        if url.is_empty() {
-            return Err("请输入 PostgreSQL 连接地址。".into());
-        }
-        let collector = Collector::from_database_url(url)?
-            .with_ai_config_file(&state.database_file.with_file_name("ai.json"))?
-            .with_tmdb_settings(Arc::clone(&state.tmdb))
-            .with_bangumi_settings(Arc::clone(state.collector().bangumi_settings()))
-            .with_output_settings(Arc::clone(&state.output))
-            .with_emby_settings(Arc::clone(&state.emby))
-            .with_language_settings(Arc::clone(state.collector().language_settings()));
-        collector.init_storage().await?;
-        let path = &state.database_file;
-        let parent = path.parent().ok_or("配置路径无效。")?;
-        let save = || -> std::io::Result<()> {
-            fs::create_dir_all(parent)?;
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            writeln!(file, "{url}")?;
-            file.as_file().sync_all()?;
-            file.persist(path)?;
-            Ok(())
-        };
-        save().map_err(
-            |_| "PostgreSQL 连接成功，但本机配置保存失败。请检查应用配置目录权限和磁盘空间。",
-        )?;
-        let mut runtime = state.runtime.write().expect("desktop runtime lock");
-        runtime.worker.abort();
-        *runtime = Runtime::start(collector);
-        Ok(())
-    };
-    diagnostics::desktop_command("configure_database", ErrorCode::StorageSettingsFailed, work).await
+    diagnostics::desktop_command(
+        "configure_database",
+        ErrorCode::StorageSettingsFailed,
+        state.configure_database(&url),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -143,7 +109,7 @@ pub(crate) async fn save_languages(
 
 #[tauri::command]
 pub(crate) fn emby_settings(state: State<'_, DesktopState>) -> EmbySettingsView {
-    state.emby.view()
+    state.settings.emby.view()
 }
 
 #[tauri::command]
@@ -174,7 +140,7 @@ pub(crate) async fn save_emby(
 
 #[tauri::command]
 pub(crate) fn output_settings(state: State<'_, DesktopState>) -> OutputSettingsView {
-    state.output.view()
+    state.settings.output.view()
 }
 
 #[tauri::command]
@@ -183,7 +149,7 @@ pub(crate) async fn save_output_settings(
     options: OutputOptions,
 ) -> Result<OutputSettingsView, AppError> {
     let work = async {
-        let settings = Arc::clone(&state.output);
+        let settings = Arc::clone(&state.settings.output);
         tauri::async_runtime::spawn_blocking(move || settings.save(options))
             .await
             .map_err(|_| "无法保存输出设置。".to_owned())?

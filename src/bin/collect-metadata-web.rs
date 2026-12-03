@@ -1,5 +1,6 @@
 #[path = "collect-metadata-web/batches.rs"]
 mod batches;
+mod config;
 #[path = "collect-metadata-web/emby.rs"]
 mod emby;
 #[path = "collect-metadata-web/errors.rs"]
@@ -33,10 +34,8 @@ use axum::{
     response::{Html, IntoResponse},
     routing::get,
 };
-use collect_metadata::{
-    AutoScrape, BangumiSettings, Collector, EmbySettings, LanguageSettings, OutputSettings,
-    TmdbSettings, diagnostics,
-};
+use collect_metadata::{AutoScrape, Collector, diagnostics};
+use config::AppSettings;
 use serde_json::json;
 
 type AppState = State<Arc<Collector>>;
@@ -73,37 +72,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| config.with_file_name("output"));
-    let output = diagnostics::startup_step(
-        "output_config",
-        OutputSettings::load(
-            config.with_file_name("output-settings.json"),
-            Some(output_root),
-        ),
-    )?
-    .with_emby_root(env::var_os("EMBY_WRITEBACK_ROOT").map(PathBuf::from));
-    let emby = Arc::new(diagnostics::startup_step(
-        "emby_config",
-        EmbySettings::load(config.with_file_name("emby-settings.json")),
-    )?);
-    let languages = Arc::new(diagnostics::startup_step(
-        "language_config",
-        LanguageSettings::load(Some(config.with_file_name("metadata-languages.json"))),
-    )?);
-    let ai_file = config.with_file_name("ai.json");
-    let bangumi = diagnostics::startup_step(
-        "bangumi_config",
-        BangumiSettings::from_file(config.with_file_name("bangumi-token")),
+    let settings = AppSettings::load(
+        &config,
+        Some(output_root),
+        env::var_os("EMBY_WRITEBACK_ROOT").map(PathBuf::from),
     )?;
-    let tmdb = diagnostics::startup_step("tmdb_config", TmdbSettings::from_file(config))?;
-    let collector =
-        diagnostics::startup_step("collector_config", Collector::from_environment(None))?;
-    let collector =
-        diagnostics::startup_step("ai_config", collector.with_ai_config_file(&ai_file))?
-            .with_tmdb_settings(Arc::new(tmdb))
-            .with_bangumi_settings(Arc::new(bangumi))
-            .with_output_settings(Arc::new(output))
-            .with_emby_settings(emby)
-            .with_language_settings(languages);
+    let collector = settings.collector_from_environment(None)?;
     diagnostics::startup_step("database_init", collector.init_storage().await)?;
     let collector = Arc::new(collector);
     diagnostics::startup_step(

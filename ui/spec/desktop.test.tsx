@@ -5,6 +5,7 @@ import type { OutputOptions } from "../src/types";
 afterEach(() => {
   cleanup();
   delete window.__TAURI__;
+  vi.resetModules();
 });
 
 it("chooses and saves a native output directory and can reconnect PostgreSQL", async () => {
@@ -84,4 +85,20 @@ it("chooses and saves a native output directory and can reconnect PostgreSQL", a
   await waitFor(() => expect(storage).toHaveBeenCalledWith("ready"));
   invoke.mockResolvedValueOnce(false);
   expect(await getStorageStatus()).toBe("none");
+});
+
+it("preserves native commands and payloads for both credential providers", async () => {
+  const invoke = vi.fn().mockResolvedValue("saved");
+  window.__TAURI__ = { core: { invoke } };
+  const api = await import("../src/api");
+  await api.getTmdbStatus();
+  await api.testTmdb(null);
+  await api.saveTmdb("fixture");
+  await api.getBangumiStatus();
+  await api.testBangumi(null);
+  await api.saveBangumi("fixture");
+  expect(invoke.mock.calls).toEqual([
+    ["tmdb_status"], ["test_tmdb", { credential: null }], ["save_tmdb", { credential: "fixture" }],
+    ["bangumi_status"], ["test_bangumi", { credential: null }], ["save_bangumi", { credential: "fixture" }],
+  ]);
 });
