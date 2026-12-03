@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/main";
+import { App } from "../src/App";
 import { Movie } from "../src/Movie";
 import { configureDatabase, getBatchView } from "../src/api";
 import { parseBatch, terminal } from "../src/batch/engine";
@@ -358,6 +358,22 @@ describe("海报与详情", () => {
     await screen.findByText("没有符合条件的采集记录。");
     click("关于");
     expect(screen.getByRole("heading", { name: "关于 Collect Metadata" })).toBeTruthy();
+  });
+
+  it("离开历史页后忽略延迟返回的快照错误", async () => {
+    const calls = harness();
+    render(<App />);
+    click("采集历史");
+    const poster = await screen.findByRole("button", { name: /寄生虫/ });
+
+    const pending = Promise.withResolvers<Response>();
+    calls.mockReturnValueOnce(pending.promise);
+    fireEvent.click(poster);
+    expect(calls).toHaveBeenLastCalledWith("/api/history/7", undefined);
+    click("关于");
+    await act(async () => pending.resolve(response({ error: "快照读取失败" }, 503)));
+    expect(screen.getByRole("heading", { name: "关于 Collect Metadata" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("确认后清空全部采集历史，失败时可以重试", async () => {

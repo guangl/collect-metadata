@@ -1,4 +1,8 @@
-use collect_metadata::{BatchAction, ErrorCode, MediaKind, MediaProvider, scan_folder_paths};
+use std::{fs, path::PathBuf};
+
+use collect_metadata::{
+    BatchAction, ErrorCode, MediaKind, MediaProvider, OutputSettings, scan_folder_paths,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -16,23 +20,7 @@ async fn desktop_commands_work_without_a_database_and_keep_preferences() {
     let files = tempfile::tempdir().unwrap();
     let root = files.path();
     diagnostics::init_desktop(root.join("logs"));
-    let tmdb = Arc::new(TmdbSettings::from_file(root.join("token")).unwrap());
-    let emby = Arc::new(EmbySettings::load(root.join("emby.json")).unwrap());
-    let output = Arc::new(OutputSettings::load(root.join("output.json"), None).unwrap());
-    let collector = Collector::from_environment(None)
-        .unwrap()
-        .with_tmdb_settings(Arc::clone(&tmdb))
-        .with_emby_settings(Arc::clone(&emby))
-        .with_output_settings(Arc::clone(&output))
-        .with_language_settings(Arc::new(LanguageSettings::load(Some(root.join("languages.json"))).unwrap()));
-    app.manage(DesktopState {
-        runtime: RwLock::new(Runtime::start(collector)),
-        config_lock: tokio::sync::Mutex::new(()),
-        database_file: root.join("database-url"),
-        tmdb,
-        output,
-        emby,
-    });
+    app.manage(DesktopState::load(root).unwrap());
     let state = || app.state::<DesktopState>();
 
     assert!(!storage_configured(state()));
@@ -125,7 +113,7 @@ async fn desktop_commands_work_without_a_database_and_keep_preferences() {
     }))
     .unwrap();
     save_output_settings(state(), preferences).await.unwrap();
-    let stored = OutputSettings::load(root.join("output.json"), None).unwrap();
+    let stored = OutputSettings::load(root.join("output-settings.json"), None).unwrap();
     let saved = serde_json::to_value(stored.view()).unwrap();
     assert_eq!(saved["options"]["directory"], root.to_str().unwrap());
     assert_eq!(saved["options"]["directory_template"], "{title}");
@@ -144,7 +132,6 @@ async fn desktop_commands_work_without_a_database_and_keep_preferences() {
         ["Library/Series/Season 01/S01E01.mkv"]
     );
     assert!(scan_folder_paths(&root.join("missing")).is_err());
-    state().runtime.read().unwrap().worker.abort();
 }
 
 async fn assert_desktop_commands_reject_unconfigured_requests<'a>(
@@ -207,4 +194,58 @@ async fn assert_desktop_commands_reject_unconfigured_requests<'a>(
     code(refresh_emby_metadata(state(), target()).await, ErrorCode::EmbyRefreshFailed);
     let overwrite = serde_json::from_value(json!({"target":{"type":"item","id":"7","scope":"series"}})).unwrap();
     code(overwrite_emby(state(), overwrite).await, ErrorCode::EmbyOverwriteFailed);
+}
+
+#[tokio::test]
+#[ignore = "需要 COLLECT_METADATA_TEST_POSTGRES 创建隔离 schema"]
+async fn postgres_desktop_database_switch_preserves_preferences() {
+    use futures_util::FutureExt;
+    use sqlx::{AssertSqlSafe, PgPool};
+    use std::{panic::AssertUnwindSafe, sync::Arc};
+
+    let database = std::env::var("COLLECT_METADATA_TEST_POSTGRES").unwrap();
+    let admin = PgPool::connect(&database).await.unwrap();
+    let schema = format!("desktop_test_{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut url = reqwest::Url::parse(&database).unwrap();
+    url.query_pairs_mut()
+        .append_pair("options", &format!("-csearch_path={schema}"));
+
+    let outcome = AssertUnwindSafe(async {
+        let files = tempfile::tempdir().unwrap();
+        let path = files.path().join("database-url");
+        let state = DesktopState::load(files.path()).unwrap();
+        let initial = state.collector();
+        initial.language_settings().save(vec!["ja".into()]).unwrap();
+
+        // The database is reachable, but the connection file cannot be replaced.
+        fs::create_dir(&path).unwrap();
+        let reason = state.configure_database(url.as_str()).await.unwrap_err();
+        assert!(reason.contains("本机配置保存失败"));
+        assert!(Arc::ptr_eq(&initial, &state.collector()));
+        fs::remove_dir(&path).unwrap();
+
+        state.configure_database(url.as_str()).await.unwrap();
+        let active = state.collector();
+        assert!(active.storage_configured());
+        assert!(!Arc::ptr_eq(&initial, &active));
+        assert!(Arc::ptr_eq(
+            initial.language_settings(),
+            active.language_settings()
+        ));
+        assert_eq!(active.language_settings().view().languages, ["ja"]);
+        assert!(fs::read_to_string(&path).unwrap().trim() == url.as_str());
+    })
+    .catch_unwind()
+    .await;
+    sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }

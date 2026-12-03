@@ -7,8 +7,14 @@ from pathlib import Path
 MINIMUM_PERCENT = 95
 CORE_FILES = (
     "src/batch/auto_scrape.rs",
+    "src/batch/auto_scrape/mapping.rs",
+    "src/batch/auto_scrape/sources.rs",
+    "src/batch/auto_scrape/writeback.rs",
     "src/collect/emby/automatic.rs",
     "src/providers/media/bangumi.rs",
+    "src/providers/media/bangumi/subjects.rs",
+    "src/providers/media/bangumi/episodes.rs",
+    "src/providers/media/bangumi/season_mapping.rs",
     "src/providers/media/tmdb/episode_groups.rs",
     "src/providers/media/tmdb/episodes.rs",
     "src/providers/media/emby/automatic.rs",

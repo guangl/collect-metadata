@@ -1,87 +1,42 @@
 mod durable;
+mod mapping;
 mod persistence;
+mod sources;
+mod writeback;
 
-use self::persistence::ScrapePersistence;
+use mapping::SeasonMap;
+use persistence::ScrapePersistence;
 
 #[cfg(test)]
 #[path = "../tests/automatic_scrape.rs"]
 mod workflow_tests;
 
 use std::{
-    collections::HashMap,
     env,
     ffi::OsString,
+    ops::ControlFlow,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
 
-use jiff::{
-    Timestamp,
-    civil::{Date, DateTime},
-    tz::TimeZone,
-};
-use serde::Deserialize;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
-use super::{CandidateChoice, folder};
 use crate::{
-    Collector, MediaKind, MediaProvider,
+    Collector, MediaKind,
     output::write_automatic,
     providers::media::{
-        bangumi::{MappedAirdate, mapped_episode_candidate},
-        emby::{
-            EPISODE_QUERY_PREFIX, Emby, credit_role, has_provider_id, is_item_id, missing_people,
-            record_people,
-        },
+        emby::{EPISODE_QUERY_PREFIX, Emby, is_item_id},
         episode_title::{needs_title, usable},
         validate_episode_groups,
     },
 };
 
+#[cfg(test)]
+use {crate::MediaProvider, jiff::civil::Date, writeback::fill_cast_portraits};
+
 const RETRY_WINDOW: Duration = Duration::from_secs(7 * 24 * 3600);
 const MISSING_ITEM_GRACE: Duration = Duration::from_secs(15 * 60);
-
-#[derive(Deserialize, Default)]
-#[serde(transparent)]
-struct SeasonMap(HashMap<String, HashMap<u64, Vec<u32>>>);
-
-impl SeasonMap {
-    fn parse(json: &str) -> Result<Self, String> {
-        let map: Self =
-            serde_json::from_str(json).map_err(|error| format!("季集映射格式无效：{error}"))?;
-        for (series, seasons) in &map.0 {
-            if !is_item_id(series)
-                || seasons.iter().any(|(&season, subjects)| {
-                    season == 0
-                        || subjects.is_empty()
-                        || subjects
-                            .iter()
-                            .enumerate()
-                            .any(|(index, id)| *id == 0 || subjects[..index].contains(id))
-                })
-            {
-                return Err(
-                    "季集映射需要有效的 Emby 剧集 ID、正季号和不重复的 Bangumi 条目 ID。".into(),
-                );
-            }
-        }
-        Ok(map)
-    }
-
-    fn subjects(&self, item: &Value) -> &[u32] {
-        let number = if item["Type"] == "Episode" {
-            "ParentIndexNumber"
-        } else {
-            "IndexNumber"
-        };
-        item["SeriesId"]
-            .as_str()
-            .zip(item[number].as_u64())
-            .and_then(|(series, season)| self.0.get(series)?.get(&season))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-    }
-}
 
 enum Outcome {
     Skipped,
@@ -103,6 +58,15 @@ pub struct AutoScrape {
     database_season_map: bool,
     emby_timezone: TimeZone,
     skip_specials: bool,
+}
+
+struct ScrapeRun<'a, P> {
+    collector: &'a Collector,
+    event: &'a Event,
+    emby: &'a Emby,
+    timezone: &'a TimeZone,
+    persistence: &'a P,
+    central: bool,
 }
 
 struct Event {
@@ -149,8 +113,7 @@ impl AutoScrape {
     fn from_settings(value: impl Fn(&str) -> Option<OsString>) -> Result<Option<Self>, String> {
         let text = |name| value(name).and_then(|value| value.into_string().ok());
         let enabled = |name| text(name).is_some_and(|value| value.eq_ignore_ascii_case("true"));
-        let Some(spool) = value("EMBY_AUTO_SCRAPE_SPOOL").filter(|path| !path.is_empty())
-        else {
+        let Some(spool) = value("EMBY_AUTO_SCRAPE_SPOOL").filter(|path| !path.is_empty()) else {
             return Ok(None);
         };
         let spool = PathBuf::from(spool);
@@ -171,14 +134,14 @@ impl AutoScrape {
         let emby_timezone = TimeZone::get(timezone.trim())
             .map_err(|_| "EMBY_AUTO_SCRAPE_TIMEZONE 必须是有效的 IANA 时区。")?;
         validate_episode_groups()?;
-        let season_map =
-            match value("EMBY_AUTO_SCRAPE_SEASON_MAP").filter(|path| !path.is_empty()) {
-                Some(path) => SeasonMap::parse(
-                    &std::fs::read_to_string(path)
-                        .map_err(|error| format!("无法读取季集映射：{error}"))?,
-                )?,
-                None => SeasonMap::default(),
-            };
+        let season_map = match value("EMBY_AUTO_SCRAPE_SEASON_MAP").filter(|path| !path.is_empty())
+        {
+            Some(path) => SeasonMap::parse(
+                &std::fs::read_to_string(path)
+                    .map_err(|error| format!("无法读取季集映射：{error}"))?,
+            )?,
+            None => SeasonMap::default(),
+        };
         Ok(Some(Self {
             spool,
             url,
@@ -263,128 +226,32 @@ impl AutoScrape {
             return Ok(Outcome::Skipped);
         }
         let episode_complete = event.item_type == "Episode" && complete_episode(item);
-        let season_field = if event.item_type == "Episode" {
-            "ParentIndexNumber"
-        } else {
-            "IndexNumber"
+        let run = ScrapeRun {
+            collector,
+            event,
+            emby: &emby,
+            timezone: &self.emby_timezone,
+            persistence,
+            central,
         };
-        let mut server_id = None;
-        let mut database_subjects = None;
-        if self.database_season_map
-            && !private
-            && (!episode_complete || central)
-            && matches!(event.item_type, "Season" | "Episode")
-            && let Some(series) = item["SeriesId"].as_str()
-            && let Some(season) = item[season_field]
-                .as_i64()
-                .and_then(|no| i32::try_from(no).ok())
-            && season > 0
+        let mapping = match run
+            .season_mapping(item, self.database_season_map && !private, episode_complete)
+            .await?
         {
-            let server = emby.automatic_server_id(&collector.client).await?;
-            database_subjects = persistence
-                .verified_bangumi_season(&server, series, season)
-                .await?;
-            if database_subjects.is_some() {
-                eprintln!(
-                    "Automatic scrape {} {} using PostgreSQL season mapping.",
-                    event.item_type, event.id
-                );
-            }
-            server_id = Some(server);
-        }
-        let mut archived = Vec::new();
-        let mut mapped_airdate = MappedAirdate::Legacy;
-        if event.item_type == "Episode"
-            && let (Some(server), Some(subjects)) = (&server_id, &database_subjects)
-        {
-            if episode_complete && has_provider_id(item, "Bangumi") {
-                return self
-                    .sync_mapped_episode(collector, persistence, &emby, server, item, None)
-                    .await;
-            }
-            archived = match persistence.archived_bangumi_episodes(subjects).await {
-                Ok(episodes) => episodes,
-                Err(error) if episode_complete => return Err(error),
-                Err(_) => Vec::new(),
-            };
-            let local = emby_airdate(&item["PremiereDate"], &self.emby_timezone)?;
-            mapped_airdate = MappedAirdate::Local(local);
-            let candidate = mapped_episode_candidate(&archived, item);
-            let bangumi_id = candidate
-                .and_then(|episode| episode["id"].as_u64())
-                .and_then(|id| u32::try_from(id).ok())
-                .filter(|&id| id > 0);
-            let catalog_date = candidate
-                .and_then(|episode| episode["airdate"].as_str())
-                .and_then(|date| date.parse::<Date>().ok());
-            if central
-                && let Some((local, catalog_date)) = local.zip(catalog_date)
-                && local != catalog_date
-            {
-                let Some(id) = bangumi_id else {
-                    return Ok(Outcome::AwaitingAirdateReview);
-                };
-                if usable(&item["Name"], item).is_none()
-                    || !persistence
-                        .verified_episode_airdate(server, item, id, local, catalog_date)
-                        .await?
-                {
-                    return Ok(Outcome::AwaitingAirdateReview);
-                }
-                eprintln!(
-                    "Automatic scrape Episode {} confirmed by official airdate {catalog_date}.",
-                    event.id
-                );
-                return self
-                    .sync_mapped_episode(collector, persistence, &emby, server, item, Some(id))
-                    .await;
-            }
-            // Preserve the ID-only route when conversion resolves an apparent
-            // conflict, even if Emby is missing other metadata.
-            let timezone_resolved_conflict = central
-                && local.zip(catalog_date).is_some_and(|(local, catalog)| {
-                    local == catalog
-                        && item["PremiereDate"]
-                            .as_str()
-                            .and_then(|date| date.trim().get(..10))
-                            .and_then(|date| date.parse::<Date>().ok())
-                            .is_some_and(|stored| stored != local)
-                });
-            if episode_complete || timezone_resolved_conflict {
-                return self
-                    .sync_mapped_episode(collector, persistence, &emby, server, item, bangumi_id)
-                    .await;
-            }
-        }
+            ControlFlow::Continue(mapping) => mapping,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
         let settings = collector.output_settings().ok_or("自动写回设置不可用。")?;
         let paths = settings.media_paths();
-        let mapped_subjects = database_subjects
+        let mapped_subjects = mapping
+            .subjects
             .as_deref()
             .unwrap_or_else(|| self.season_map.subjects(item));
         let mut result = if private {
             if kind != MediaKind::Movie {
                 return Ok(Outcome::Skipped);
             }
-            let code = path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .and_then(folder::av_code)
-                .or_else(|| {
-                    path.parent()?
-                        .file_name()?
-                        .to_str()
-                        .and_then(folder::av_code)
-                })
-                .ok_or("无法从私人影片文件名识别番号。")?;
-            let mut result = collector.gather_av(&code).await?;
-            if !result.has_fields() {
-                return Err("未获得私人影片资料。".into());
-            }
-            let sources = result.record["sources"]
-                .as_array_mut()
-                .ok_or("采集记录缺少来源。")?;
-            sources.push(json!(home));
-            result
+            sources::gather_private(collector, path, &home).await?
         } else if episode_complete
             || (event.backfill && event.item_type == "Episode" && mapped_subjects.is_empty())
         {
@@ -406,148 +273,19 @@ impl AutoScrape {
                     &query,
                     &event.id,
                     mapped_subjects,
-                    &archived,
-                    mapped_airdate,
+                    &mapping.archived,
+                    mapping.airdate,
                     &self.emby_timezone,
                 )
                 .await?
         } else if matches!(event.item_type, "Season" | "Episode") {
-            let series_id = item["SeriesId"].as_str().ok_or("Emby 条目缺少所属剧集。")?;
-            let series = emby
-                .item(
-                    &collector.client,
-                    series_id,
-                    "Series",
-                    "Path,ProviderIds,OriginalTitle,ProductionYear,PremiereDate",
-                )
-                .await?;
-            let candidate = match_work(collector, MediaKind::Series, &series).await?;
-            let attempt = |choice: CandidateChoice| {
-                let home = home.clone();
-                let (emby, query, series) = (&emby, &query, &series);
-                async move {
-                    let result = collector
-                        .gather_automatic_child(
-                            emby,
-                            home,
-                            query,
-                            &choice,
-                            series,
-                            &self.emby_timezone,
-                        )
-                        .await?;
-                    if event.item_type == "Episode"
-                        && needs_title(item)
-                        && usable(&result.record["fields"]["title"], item).is_none()
-                    {
-                        return Err("来源尚未提供可核对的分集标题。".into());
-                    }
-                    Ok(result)
-                }
-            };
-            on_source_failure(attempt(candidate.clone()).await, async {
-                let other = collector
-                    .automatic_backup(MediaKind::Series, &series, candidate.provider)
-                    .await?;
-                eprintln!(
-                    "Automatic scrape {} {} switching metadata provider: {} -> {}",
-                    event.item_type,
-                    event.id,
-                    provider_label(candidate.provider),
-                    provider_label(other.provider)
-                );
-                attempt(other).await
-            })
-            .await?
+            run.gather_child(&home, &query).await?
         } else {
-            let candidate = match_work(collector, kind, item).await?;
-            let primary = collector
-                .gather_automatic_work(kind, event.id.clone(), &query, home.clone(), &candidate)
-                .await;
-            on_source_failure(primary, async {
-                let other = collector
-                    .automatic_backup(kind, item, candidate.provider)
-                    .await?;
-                eprintln!(
-                    "Automatic scrape {} {} switching metadata provider: {} -> {}",
-                    event.item_type,
-                    event.id,
-                    provider_label(candidate.provider),
-                    provider_label(other.provider)
-                );
-                collector
-                    .gather_automatic_work(kind, event.id.clone(), &query, home.clone(), &other)
-                    .await
-            })
-            .await?
+            run.gather_work(kind, &home, &query).await?
         };
         if central {
-            persistence.ensure_available().await?;
-            if event.backfill && !has_verified_source(&result.record) {
-                return Ok(Outcome::NoVerifiedSource);
-            }
-            let data = crate::output::emby_source(&result.record).ok_or("缺少 Emby 文件关联。")?;
-            let item = &data["item"];
-            let mut people = Vec::new();
-            if missing_people(item) {
-                people = record_people(&result.record);
-                if people.is_empty() && event.item_type == "Episode" {
-                    people = collector.verified_episode_people(&emby, item).await;
-                }
-            }
-            let write = collector.automatic_write_lock(&event.id).await;
-            emby.enrich_automatic_item(
-                &collector.client,
-                item,
-                &result.record,
-                &people,
-                &self.emby_timezone,
-                event.backfill,
-            )
-            .await?;
-            let fresh = emby
-                .automatic_item(&collector.client, &event.id, item_type)
-                .await?
-                .ok_or("Emby 条目在写入期间已消失。")?;
-            let source = result.record["sources"]
-                .as_array_mut()
-                .into_iter()
-                .flatten()
-                .find(|source| source["provider"] == "Emby")
-                .ok_or("缺少 Emby 文件关联。")?;
-            source["data"]["item"] = fresh.data["item"].clone();
-            if event.item_type == "Episode" {
-                // Sidecars use the title actually saved by Emby, including a concurrent manual edit.
-                for (key, field) in [("title", "Name"), ("sort_title", "SortName")] {
-                    let actual = &fresh.data["item"][field];
-                    if result.record["fields"][key] != *actual {
-                        result.record["fields"][key] = actual.clone();
-                        result.record["field_sources"][key] = json!("Emby");
-                    }
-                }
-            }
-            if event.item_type == "Season" {
-                let actual = &fresh.data["item"]["Overview"];
-                if result.record["fields"]["description"] != *actual {
-                    result.record["fields"]["description"] = actual.clone();
-                    result.record["field_sources"]["description"] = json!("Emby");
-                }
-            }
-            let server = match server_id {
-                Some(server) => server,
-                None => emby.automatic_server_id(&collector.client).await?,
-            };
-            let document = catalog_document(&fresh.data["item"], &result.record);
-            persistence
-                .save_emby_item(&server, &event.id, &document)
-                .await?;
-            // A portrait can hash to the same write lock as its series.
-            drop(write);
-            if event.item_type == "Series" {
-                fill_cast_portraits(collector, &emby, &document, &result.record).await;
-            }
-            if event.backfill {
-                return Ok(Outcome::Enriched);
+            if let Some(outcome) = run.enrich(&mut result, item_type, mapping.server).await? {
+                return Ok(outcome);
             }
         } else if event.item_type == "Episode" {
             let item =
@@ -594,76 +332,6 @@ impl AutoScrape {
         }
         Ok(Outcome::Written(written))
     }
-
-    async fn sync_mapped_episode(
-        &self,
-        collector: &Collector,
-        persistence: &impl ScrapePersistence,
-        emby: &Emby,
-        server: &str,
-        item: &Value,
-        bangumi_id: Option<u32>,
-    ) -> Result<Outcome, String> {
-        let item_id = item["Id"].as_str().ok_or("Emby 条目缺少 ID。")?;
-        let _write = collector.automatic_write_lock(item_id).await;
-        let fresh;
-        let item = if !has_provider_id(item, "Bangumi")
-            && let Some(id) = bangumi_id
-        {
-            if emby
-                .fill_episode_bangumi_id(&collector.client, item, id)
-                .await?
-            {
-                eprintln!(
-                    "Automatic scrape Episode {item_id} filled Bangumi ID {id} from PostgreSQL."
-                );
-            }
-            fresh = emby
-                .automatic_item(&collector.client, item_id, "Episode")
-                .await?
-                .ok_or("Emby 条目在写入期间已消失。")?;
-            &fresh.data["item"]
-        } else {
-            item
-        };
-        let refreshed;
-        let item = if self.central_metadata {
-            let home = emby
-                .automatic_item(&collector.client, item_id, "Episode")
-                .await?
-                .ok_or("Emby 条目在写入期间已消失。")?;
-            let query = format!("{EPISODE_QUERY_PREFIX}{item_id}");
-            let result = collector
-                .existing_automatic_episode(emby, home, &query, item_id, true, &self.emby_timezone)
-                .await?;
-            let data = crate::output::emby_source(&result.record).ok_or("缺少 Emby 文件关联。")?;
-            let people = record_people(&result.record);
-            if has_verified_source(&result.record) {
-                emby.enrich_automatic_item(
-                    &collector.client,
-                    &data["item"],
-                    &result.record,
-                    &people,
-                    &self.emby_timezone,
-                    true,
-                )
-                .await?;
-            }
-            refreshed = emby
-                .automatic_item(&collector.client, item_id, "Episode")
-                .await?
-                .ok_or("Emby 条目在写入期间已消失。")?;
-            &refreshed.data["item"]
-        } else {
-            item
-        };
-        persistence.save_emby_item(server, item_id, item).await?;
-        Ok(if self.central_metadata {
-            Outcome::Enriched
-        } else {
-            Outcome::Skipped
-        })
-    }
 }
 
 fn is_special(item: &Value) -> bool {
@@ -672,120 +340,6 @@ fn is_special(item: &Value) -> bool {
         Some("Season") => item["IndexNumber"] == 0,
         _ => false,
     }
-}
-
-fn has_verified_source(record: &Value) -> bool {
-    record["sources"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|source| {
-            source["provider"] != "Emby"
-                && matches!(source["status"].as_str(), Some("ok" | "partial"))
-        })
-}
-
-fn catalog_document(item: &Value, record: &Value) -> Value {
-    let catalog = [
-        "official_url",
-        "trailer_url",
-        "videos",
-        "network",
-        "original_languages",
-        "description_original",
-    ]
-    .into_iter()
-    .filter_map(|key| Some((key.to_owned(), record["fields"].get(key)?.clone())))
-    .collect::<serde_json::Map<_, _>>();
-    let mut document = item.clone();
-    if !catalog.is_empty() {
-        document["_collect_metadata"]["catalog"] = Value::Object(catalog);
-    }
-    document
-}
-
-async fn fill_cast_portraits(collector: &Collector, emby: &Emby, item: &Value, record: &Value) {
-    let portraits: Vec<_> = crate::output::collected_portraits(record).collect();
-    for person in item["People"].as_array().into_iter().flatten() {
-        let Some(id) = person["Id"].as_str().filter(|id| is_item_id(id)) else {
-            continue;
-        };
-        let Some(name) = person["Name"].as_str() else {
-            continue;
-        };
-        if person["PrimaryImageTag"].is_string() {
-            continue;
-        }
-        let role = credit_role(item, person);
-        let mut sources = portraits.iter().filter(|(source_role, _, source_name)| {
-            source_name == name
-                && (*source_role == role
-                    || matches!(
-                        (*source_role, role),
-                        ("actor", "voice") | ("voice", "actor")
-                    ))
-        });
-        let Some((_, url, _)) = sources.next() else {
-            continue;
-        };
-        if sources.any(|(_, other, _)| other.host_str() == url.host_str() && other != url) {
-            continue;
-        }
-        let _write = collector.automatic_write_lock(id).await;
-        if let Err(error) = emby
-            .fill_collected_portrait(&collector.client, id, name, url)
-            .await
-        {
-            eprintln!("Emby person {id}: {error}");
-        }
-    }
-}
-
-fn emby_airdate(value: &Value, timezone: &TimeZone) -> Result<Option<Date>, String> {
-    if value.is_null() || value.as_str().is_some_and(|date| date.trim().is_empty()) {
-        return Ok(None);
-    }
-    let parsed = value.as_str().map(str::trim).and_then(|date| {
-        if date.len() == 10 {
-            date.parse::<Date>().ok()
-        } else if let Ok(timestamp) = date.parse::<Timestamp>() {
-            Some(timezone.to_datetime(timestamp).date())
-        } else if date
-            .get(10..)
-            .is_some_and(|time| !time.contains(['+', '-', 'Z', 'z']))
-        {
-            // A timestamp without an offset already represents local wall time.
-            date.parse::<DateTime>().ok().map(|local| local.date())
-        } else {
-            None
-        }
-    });
-    parsed
-        .map(Some)
-        .ok_or_else(|| "Emby 首播日格式无效，无法核对分集。".into())
-}
-
-#[cfg(test)]
-#[test]
-fn emby_airdate_uses_the_configured_calendar_day() {
-    let shanghai = TimeZone::get("Asia/Shanghai").unwrap();
-    let new_york = TimeZone::get("America/New_York").unwrap();
-    for (input, zone, day) in [
-        ("2021-01-11T16:00:00.0000000Z", &shanghai, "2021-01-12"),
-        ("2026-11-01", &shanghai, "2026-11-01"),
-        ("2026-11-01T01:00:00+09:00", &shanghai, "2026-11-01"),
-        ("2026-11-01T00:00:00", &shanghai, "2026-11-01"),
-        ("2026-07-01T04:30:00Z", &new_york, "2026-07-01"),
-        ("2026-01-01T04:30:00Z", &new_york, "2025-12-31"),
-    ] {
-        assert_eq!(
-            emby_airdate(&json!(input), zone),
-            Ok(Some(day.parse().unwrap()))
-        );
-    }
-    assert_eq!(emby_airdate(&Value::Null, &shanghai), Ok(None));
-    assert!(emby_airdate(&json!("2021-01-11T16:00:00+99:00"), &shanghai).is_err());
-    assert!(emby_airdate(&json!("2021-02-30"), &shanghai).is_err());
 }
 
 async fn event_age(path: &Path) -> std::io::Result<Duration> {
@@ -828,135 +382,9 @@ fn media_roots(variable: &str, value: Option<String>) -> Result<Vec<PathBuf>, St
         .collect()
 }
 
-async fn match_work(
-    collector: &Collector,
-    kind: MediaKind,
-    item: &Value,
-) -> Result<CandidateChoice, String> {
-    let ids = &item["ProviderIds"];
-    if let Some(id) = ids["Tmdb"]
-        .as_str()
-        .filter(|id| id.parse::<u32>().is_ok_and(|n| n > 0))
-    {
-        return Ok(CandidateChoice {
-            provider: MediaProvider::Tmdb,
-            id: id.into(),
-        });
-    }
-    if let Some(path) = item["Path"].as_str()
-        && let Some(hint) = Path::new(path)
-            .components()
-            .rev()
-            .take(2)
-            .find_map(|part| folder::catalog_query(part.as_os_str().to_str()?))
-        && let Some((provider, id)) = hint.split_once(':')
-    {
-        return Ok(CandidateChoice {
-            provider: if provider == "tmdb" {
-                MediaProvider::Tmdb
-            } else {
-                MediaProvider::Bangumi
-            },
-            id: id.into(),
-        });
-    }
-    if let Some(id) = ids["Bangumi"]
-        .as_str()
-        .filter(|id| id.parse::<u32>().is_ok_and(|n| n > 0))
-    {
-        return Ok(CandidateChoice {
-            provider: MediaProvider::Bangumi,
-            id: id.into(),
-        });
-    }
-    let title = item["OriginalTitle"]
-        .as_str()
-        .filter(|title| !title.trim().is_empty())
-        .or_else(|| item["Name"].as_str())
-        .ok_or("Emby 条目缺少可匹配的片名。")?;
-    let year = item["ProductionYear"]
-        .as_u64()
-        .and_then(|year| year.try_into().ok());
-    if let Some(year) = year {
-        let candidates = collector.automatic_tmdb_search(kind, title).await;
-        let normalized = super::worker::normalize(title);
-        let mut exact = candidates.iter().filter(|candidate| {
-            candidate.year == Some(year)
-                && std::iter::once(&candidate.title)
-                    .chain(&candidate.match_titles)
-                    .any(|title| super::worker::normalize(title) == normalized)
-        });
-        if let Some(candidate) = exact.next().filter(|_| exact.next().is_none()) {
-            return Ok(CandidateChoice {
-                provider: MediaProvider::Tmdb,
-                id: candidate.id.clone(),
-            });
-        }
-    }
-    collector
-        .search_match(kind, title, year, collector.ai_configured())
-        .await
-        .map(|(candidate, _)| candidate)
-        .map_err(|outcome| {
-            outcome
-                .message
-                .unwrap_or_else(|| "公开来源存在多个候选，请为文件或剧集目录添加来源 ID。".into())
-        })
-}
-
-fn provider_label(provider: MediaProvider) -> &'static str {
-    match provider {
-        MediaProvider::Tmdb => "TMDB",
-        MediaProvider::Bangumi => "Bangumi",
-        MediaProvider::Tvmaze => "TVmaze",
-        MediaProvider::Wikidata => "Wikidata",
-    }
-}
-
-async fn on_source_failure<T>(
-    primary: Result<T, String>,
-    other: impl std::future::Future<Output = Result<T, String>>,
-) -> Result<T, String> {
-    match primary {
-        Ok(value) => Ok(value),
-        Err(primary) => other
-            .await
-            .map_err(|other| format!("主来源：{primary}；备用来源：{other}")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn season_map_is_scoped_to_series_and_rejects_invalid_subjects() {
-        let map = SeasonMap::parse(r#"{"102":{"2":[120,140]},"103":{"2":[160]}}"#).unwrap();
-        assert_eq!(
-            map.subjects(&json!({"Type":"Season","SeriesId":"102","IndexNumber":2})),
-            &[120, 140]
-        );
-        assert_eq!(
-            map.subjects(
-                &json!({"Type":"Episode","SeriesId":"103","ParentIndexNumber":2,"IndexNumber":1})
-            ),
-            &[160]
-        );
-        assert!(
-            map.subjects(
-                &json!({"Type":"Episode","SeriesId":"102","ParentIndexNumber":1,"IndexNumber":2})
-            )
-            .is_empty()
-        );
-        for invalid in [
-            r#"{"102":{"0":[120]}}"#,
-            r#"{"102":{"2":[]}}"#,
-            r#"{"102":{"2":[0]}}"#,
-            r#"{"102":{"2":[120,120]}}"#,
-        ] {
-            assert!(SeasonMap::parse(invalid).is_err());
-        }
-    }
 
     #[test]
     fn existing_episode_requires_a_title_an_overview_and_a_primary_image() {

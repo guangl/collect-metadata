@@ -1,3 +1,4 @@
+use collect_metadata::{EmbySettings, LanguageSettings, OutputSettings, TmdbSettings};
 use std::path::Path;
 use std::{collections::HashMap, fs, panic::AssertUnwindSafe, time::Duration};
 
@@ -96,13 +97,16 @@ async fn failed_api_requests_have_safe_errors_and_server_generated_ids() {
 }
 
 #[tokio::test]
-async fn bangumi_routes_report_status_without_returning_the_token() {
+async fn web_settings_load_from_the_configured_paths_without_returning_tokens() {
     let workspace = tempfile::tempdir().unwrap();
     let path = workspace.path().join("bangumi-token");
     fs::write(&path, "secret-fixture-token\n").unwrap();
-    let collector = Collector::from_environment(None)
-        .unwrap()
-        .with_bangumi_settings(Arc::new(BangumiSettings::from_file(path.clone()).unwrap()));
+    let tmdb = workspace.path().join("custom-tmdb-token");
+    fs::write(&tmdb, "0123456789abcdef0123456789abcdef").unwrap();
+    let output = workspace.path().join("output");
+    let emby = workspace.path().join("media");
+    let settings = AppSettings::load(&tmdb, Some(output.clone()), Some(emby.clone())).unwrap();
+    let collector = settings.collector_from_environment(None).unwrap();
     let (address, server) = listen(router(Arc::new(collector))).await;
     let api = Api {
         address,
@@ -110,6 +114,10 @@ async fn bangumi_routes_report_status_without_returning_the_token() {
     };
     assert_eq!(api.send("/readyz", None).await.status(), 204);
     assert_eq!(api.success("/api/settings/postgres", None).await, "none");
+    assert_eq!(api.success("/api/settings/tmdb", None).await, "saved");
+    let paths = api.success("/api/settings/output", None).await;
+    assert_eq!(paths["root"].as_str(), output.to_str());
+    assert_eq!(paths["emby_root"].as_str(), emby.to_str());
     let route = "/api/settings/bangumi";
     assert_eq!(api.success(route, None).await, "saved");
     for path in [route, "/api/settings/bangumi/test"] {
