@@ -4,24 +4,24 @@ import {
   importEmbyCatalog, importEmbyItem, importEmbyLibrary, importEmbySelection, isDesktop, overwriteEmby,
   previewMountedFolder, refreshEmbyMetadata,
 } from "../api";
-import { PosterArt } from "../Catalog";
 import { errorText, mediaLabels } from "../types";
 import type {
   EmbyLibraryPreview, EmbyScrapeTarget, EmbyWorkPreview, MediaType, StorageStatus,
 } from "../types";
 
+import { FolderWorkPicker } from "./FolderWorkPicker";
 import { LocalFolderScrape } from "./LocalFolderScrape";
 import { MountedFolderPicker } from "./MountedFolderPicker";
 import { EmbyCatalog } from "./emby/Catalog";
 import { EmbyScrapeDialog, type EmbyScrapeChoice } from "./emby/ScrapeDialog";
 import { AV_PREFIXES, MAX_FOLDER_FILES, MAX_ITEMS, parseBatch } from "./engine";
-import type { FolderBatchResult, FolderSelection } from "./engine";
+import type { FolderBatchResult, FolderDraft, FolderPreview, FolderSelection } from "./engine";
 
 export function Batch({ active, storage, folderSelection, setFolderSelection, onConfigure, onConfigureEmby, onNotice, onBatchCreated, onOpenBatch }: {
   active: boolean;
   storage: StorageStatus;
-  folderSelection: FolderSelection | null;
-  setFolderSelection: (selection: FolderSelection | null) => void;
+  folderSelection: FolderDraft | null;
+  setFolderSelection: (selection: FolderDraft | null) => void;
   onConfigure?: () => void;
   onConfigureEmby: () => void;
   onNotice: (message: string) => void;
@@ -37,6 +37,7 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
   const [scanning, setScanning] = useState(false);
   const [folderResult, setFolderResult] = useState<FolderBatchResult | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [scanRevision, setScanRevision] = useState(0);
   const folderInput = useRef<HTMLInputElement>(null);
   const [selectedSource, setSelectedSource] = useState<"folder" | "emby">();
   const [embyResult, setEmbyResult] = useState<{ libraries: EmbyLibraryPreview[] | null } | { error: string }>();
@@ -108,7 +109,8 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
     try {
       const selection = await read();
       if (selection) {
-        setFolderSelection(selection);
+        setFolderSelection({ ...selection, selectedWorks: selection.preview.works });
+        setScanRevision((value) => value + 1);
         setFolderResult(null);
       }
     } catch (error) {
@@ -118,16 +120,28 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
     }
   }
 
-  async function startFolderBatch() {
-    if (!folderSelection?.preview.works.length || scanning || submitting || storage !== "ready") return;
+  function selectFolderWorks(selectedWorks: FolderPreview["works"]) {
+    if (folderSelection) setFolderSelection({ ...folderSelection, selectedWorks });
+  }
+
+  async function startFolderBatch(works: FolderPreview["works"]) {
+    if (!folderSelection || !works.length || sourceBusy || storage !== "ready") return;
     setSubmitting(true);
     setFolderError(null);
     try {
-      const result = await createFolderBatch(folderSelection.paths);
+      const excluded = folderSelection.preview.works.length - works.length;
+      const paths = excluded === 0 ? folderSelection.paths : works.flatMap((work) => {
+        if (!work.source_files || work.source_files.length !== work.file_count) {
+          throw new Error("缺少作品的关联文件，请更新应用后重新扫描文件夹。");
+        }
+        return work.source_files;
+      });
+      const result = await createFolderBatch(paths);
       setFolderResult(result);
       setFolderSelection(null);
       if (result.id !== null) {
-        onBatchCreated(result.id, `已提交 ${result.works} 部作品，关联 ${result.files} 个文件，跳过 ${result.skipped} 个文件。`);
+        const detail = excluded ? `另有 ${excluded} 部作品未选。` : `跳过 ${result.skipped} 个文件。`;
+        onBatchCreated(result.id, `已提交 ${result.works} 部作品，关联 ${result.files} 个文件。${detail}`);
       }
     } catch (error) {
       setFolderError(errorText(error));
@@ -244,7 +258,7 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
           {folderSelection && <p className="muted">已选文件夹：<code>{folderSelection.folder}</code></p>}
         {preview && <button className="secondary" type="button" disabled={sourceBusy}
           onClick={() => { setFolderSelection(null); setFolderError(null); }}>取消预览</button>}
-        {folderError && !preview && <p className="batch-error" role="alert">{folderError}</p>}
+        {folderError && <p className="batch-error" role="alert">{folderError}</p>}
         {folderResult?.id === null && <p className="muted" role="status">
           未识别到可刮削的作品。跳过 {folderResult.skipped} 个文件。
         </p>}
@@ -281,28 +295,15 @@ export function Batch({ active, storage, folderSelection, setFolderSelection, on
           ? <EmbyCatalog libraries={libraries} canScrape={!sourceBusy && storage !== "pending"} usesQueue={hasQueue} onScrape={submitEmbyTarget} onOpenBatch={onOpenBatch} aiConfigured={hasQueue && aiConfigured} onSelection={submitEmbySelection} />
           : <p className="catalog-empty">Emby 尚无媒体库。</p>)}
       </section>}
-      {preview && folderSelection && useLocalFolder && <LocalFolderScrape key={folderSelection.folder}
-        folder={folderSelection} busy={sourceBusy} setBusy={setLocalBusy} />}
-      {preview && !useLocalFolder && <section className="mt-5 min-w-0" aria-labelledby="folder-preview-heading">
-        <div className="section-heading items-center">
-          <h2 id="folder-preview-heading">媒体海报预览</h2>
-          <button className="primary" type="button" disabled={preview.works.length === 0 || sourceBusy || storage !== "ready"}
-            onClick={startFolderBatch}>{submitting ? "正在提交…" : "开始刮削元数据"}</button>
-        </div>
-        {folderError && <p className="batch-error" role="alert">{folderError}</p>}
-        <p className="muted" role="status">{`识别到 ${preview.works.length} 部作品，关联 ${preview.files} 个文件，跳过 ${preview.skipped} 个文件。`}</p>
-        {preview.works.length > 0 ?
-          <ul className="poster-grid" role="list" aria-label="待刮削作品">
-            {preview.works.map((work) => <li className="poster-card" key={work.kind + ":" + work.query}>
-              <PosterArt />
-              <div className="poster-caption">
-                <strong title={work.query}>{work.query}</strong>
-                <span>{mediaLabels[work.kind]} · {work.file_count} 个文件</span>
-              </div>
-            </li>)}
-          </ul>
-        : <p className="catalog-empty">未识别到可刮削的作品。请检查视频扩展名、片名或季集编号，也可以手动输入作品。</p>}
-      </section>}
+      {preview && folderSelection && (useLocalFolder
+        ? <LocalFolderScrape key={scanRevision} folder={folderSelection} busy={sourceBusy} setBusy={setLocalBusy}
+            selectedWorks={folderSelection.selectedWorks} onSelectionChange={selectFolderWorks} />
+        : <section className="mt-5 min-w-0" aria-labelledby="folder-preview-heading">
+            <h2 className="mb-2 text-lg" id="folder-preview-heading">文件夹作品预览</h2>
+            <FolderWorkPicker key={scanRevision} preview={preview} busy={sourceBusy} disabled={storage !== "ready"}
+              selectedWorks={folderSelection.selectedWorks} onSelectionChange={selectFolderWorks}
+              onStart={startFolderBatch} actionLabel={submitting ? "正在提交…" : "开始刮削元数据"} />
+          </section>)}
       {error && <p className="batch-error" role="alert">{error}</p>}
       {aiStatusError && <p className="batch-error" role="alert">{aiStatusError}</p>}
       {hasQueue && <details className="mt-4 text-sm [&>summary]:text-muted">

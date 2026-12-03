@@ -3,21 +3,29 @@ import { scrapeFolderWork } from "../api";
 import { DetailDialog } from "../DetailDialog";
 import { errorText, mediaLabels, type Candidate, type LookupResponse } from "../types";
 import { CandidateChoice } from "./CandidateChoice";
+import { FolderWorkPicker } from "./FolderWorkPicker";
 import { batchStageLabels } from "./batchLabels";
-import type { FolderSelection, FolderWorkResult } from "./engine";
+import type { FolderPreview, FolderSelection, FolderWorkResult } from "./engine";
 
-export function LocalFolderScrape({ folder, busy, setBusy }: {
+interface LocalRun {
+  batch: number;
+  works: FolderPreview["works"];
+}
+
+export function LocalFolderScrape({ folder, selectedWorks, onSelectionChange, busy, setBusy }: {
   folder: FolderSelection;
+  selectedWorks: FolderPreview["works"];
+  onSelectionChange: (works: FolderPreview["works"]) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
-  const [run, setRun] = useState<number>();
+  const [run, setRun] = useState<LocalRun>();
+  const [selecting, setSelecting] = useState(false);
   const [results, setResults] = useState<Record<number, FolderWorkResult>>({});
   const [current, setCurrent] = useState<number>();
   const [opened, setOpened] = useState<{ response: LookupResponse; opener: HTMLButtonElement }>();
-  const works = folder.preview.works;
 
-  async function collect(batch: number, index: number, candidate: Candidate | null) {
+  async function collect({ batch, works }: LocalRun, index: number, candidate: Candidate | null) {
     const { source_files } = works[index];
     setCurrent(index);
     try {
@@ -33,14 +41,16 @@ export function LocalFolderScrape({ folder, busy, setBusy }: {
     }
   }
 
-  async function start() {
-    if (busy) return;
+  async function start(works: FolderPreview["works"]) {
+    if (busy || !works.length) return;
     setBusy(true);
     const batch = -(Date.now() * 1000 + Math.floor(Math.random() * 1000));
-    setRun(batch);
+    const nextRun = { batch, works: [...works] };
+    setRun(nextRun);
+    setSelecting(false);
     setResults({});
     try {
-      for (const index of works.keys()) await collect(batch, index, null);
+      for (const index of nextRun.works.keys()) await collect(nextRun, index, null);
     } finally {
       setBusy(false);
     }
@@ -56,18 +66,31 @@ export function LocalFolderScrape({ folder, busy, setBusy }: {
     }
   }
 
+  if (!run || selecting) {
+    return <section className="mt-5 min-w-0" aria-labelledby="local-folder-title">
+      <div className="section-heading">
+        <h2 id="local-folder-title">本地文件夹刮削</h2>
+        {run && <button type="button" className="secondary" disabled={busy}
+          onClick={() => setSelecting(false)}>返回刮削结果</button>}
+      </div>
+      <FolderWorkPicker preview={folder.preview} selectedWorks={selectedWorks}
+        onSelectionChange={onSelectionChange} busy={busy} actionLabel="开始刮削元数据" onStart={start} />
+    </section>;
+  }
+
   return <section className="mt-5 min-w-0" aria-labelledby="local-folder-title">
     <div className="section-heading">
       <h2 id="local-folder-title">本地文件夹刮削</h2>
-      <button type="button" className="primary" disabled={busy || !works.length}
-        onClick={() => void start()}>{busy ? "正在刮削…" : run ? "重新刮削" : "开始刮削元数据"}</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="secondary" disabled={busy}
+          onClick={() => setSelecting(true)}>重新选择作品</button>
+        <button type="button" className="primary" disabled={busy}
+          onClick={() => void start(run.works)}>{busy ? "正在刮削…" : "重新刮削"}</button>
+      </div>
     </div>
-    <p className="muted" role="status">{run
-      ? `已处理 ${Object.keys(results).length} / ${works.length} 部作品`
-      : `识别到 ${works.length} 部作品，关联 ${folder.preview.files} 个文件。`}</p>
-    {!works.length && <p className="catalog-empty">未识别到可刮削的作品。请更换文件夹。</p>}
-    <ul className="mt-3 grid gap-2" aria-label="待刮削作品">
-      {works.map((work, index) => {
+    <p className="muted" role="status">已处理 {Object.keys(results).length} / {run.works.length} 部作品</p>
+    <ul className="mt-3 grid gap-2" aria-label="本次刮削作品">
+      {run.works.map((work, index) => {
         const row = results[index];
         const response = row?.result;
         return <li className="panel min-w-0 space-y-2 [overflow-wrap:anywhere]" key={work.kind + ":" + work.query}>

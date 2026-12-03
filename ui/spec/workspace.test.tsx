@@ -550,6 +550,63 @@ describe("后台批次", () => {
     expect(screen.getByRole("heading", { name: "设置", level: 1 })).toBeTruthy();
   });
 
+  it("搜索和勾选文件夹作品后提交完整分组，重新扫描时恢复全选", async () => {
+    const calls = harness();
+    const movie = "媒体/寄生虫 (2019).mkv";
+    const episodes = ["媒体/暗黑/S01E01.mkv", "媒体/暗黑/S01E02.mkv"];
+    const paths = [episodes[0], movie, episodes[1], "媒体/notes.txt"];
+    const preview = {
+      works: [
+        { kind: "movie", query: "寄生虫", file_count: 1, source_files: [movie] },
+        { kind: "series", query: "暗黑", file_count: 2, source_files: episodes },
+      ],
+      files: 3, skipped: 1, unrecognized: [],
+    };
+    const defaultRequest = calls.getMockImplementation()!;
+    calls.mockImplementation((route, options) => route === "/api/folder-preview"
+      ? Promise.resolve(response(preview)) : defaultRequest(route, options));
+
+    const { container } = render(<App />);
+    await screen.findByRole("button", { name: "选择媒体文件夹" });
+    const picker = container.querySelector<HTMLInputElement>("input[type=file]")!;
+    const files = paths.map((path) => {
+      const file = new File([], path.split("/").at(-1)!);
+      Object.defineProperty(file, "webkitRelativePath", { value: path });
+      return file;
+    });
+    const check = (name: string) => screen.getByRole("checkbox", { name, exact: true }) as HTMLInputElement;
+    fireEvent.change(picker, { target: { files } });
+    await screen.findByRole("checkbox", { name: "暗黑" });
+    expect(check("寄生虫").checked).toBe(true);
+    expect(check("暗黑").checked).toBe(true);
+    setLabel("搜索作品或文件名", "S01E02");
+    expect(screen.queryByRole("checkbox", { name: "寄生虫" })).toBeNull();
+    click("暗黑 的 2 个关联文件");
+    const sourceFiles = screen.getByRole("list", { name: "暗黑 的关联文件" });
+    expect(within(sourceFiles).getAllByRole("listitem").map((node) => node.textContent)).toEqual(episodes);
+    click("仅选当前结果");
+    click("取消选择当前结果");
+    expect(button("开始刮削元数据")).toHaveProperty("disabled", true);
+    click("选择当前结果");
+    setLabel("搜索作品或文件名", "寄生虫");
+    expect(check("寄生虫").checked).toBe(false);
+    expect(screen.queryByRole("checkbox", { name: "暗黑" })).toBeNull();
+    click("开始刮削元数据");
+    const submissions = () => calls.mock.calls.filter(([route]) => route === "/api/folder-batches")
+      .map(([, options]) => JSON.parse(String(options?.body)));
+    await waitFor(() => expect(submissions()).toEqual([episodes]));
+
+    await screen.findByRole("button", { name: "选择媒体文件夹" });
+    fireEvent.change(picker, { target: { files } });
+    await screen.findByRole("checkbox", { name: "暗黑" });
+    fireEvent.click(check("寄生虫"));
+    expect(check("寄生虫").checked).toBe(false);
+    fireEvent.change(picker, { target: { files } });
+    await waitFor(() => expect(check("寄生虫").checked).toBe(true));
+    click("开始刮削元数据");
+    await waitFor(() => expect(submissions()).toEqual([episodes, paths]));
+  });
+
   it("浏览服务器挂载目录，预览后才提交共享文件", async () => {
     const calls = harness();
     render(<App />);

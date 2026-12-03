@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { clearHistory, getHistory, getHistoryLanguages, getStorageStatus, loadSnapshot } from "./api";
 import { BackgroundTasks } from "./batch/BackgroundTasks";
 import { Batch } from "./batch/Batch";
-import type { FolderSelection } from "./batch/engine";
+import type { FolderDraft } from "./batch/engine";
 import { ExternalLink, LanguageSelect, languageText, PosterCard } from "./Catalog";
 import { DetailDialog } from "./DetailDialog";
 import { Settings } from "./Settings";
@@ -260,7 +260,7 @@ export function App() {
   const [notice, setNotice] = useState<{ message: string; kind?: "error"; batch?: number } | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<number | null>(null);
   const [databaseVersion, setDatabaseVersion] = useState(0);
-  const [folderSelection, setFolderSelection] = useState<FolderSelection | null>(null);
+  const [folderSelection, setFolderSelection] = useState<FolderDraft | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("output");
   const noticeBatch = notice?.batch;
 

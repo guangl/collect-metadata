@@ -65,7 +65,7 @@ fn scan(root: &Path, relative: &str) -> Result<FolderSelection, String> {
             relative.rsplit('/').next().unwrap(),
         )
     };
-    FolderSelection::new(display, scan_open_folder(&folder, name)?, false)
+    FolderSelection::new(display, scan_open_folder(&folder, name)?)
 }
 
 async fn on_mount<T: Send + 'static>(
@@ -113,6 +113,7 @@ mod tests {
         let selection = scan(&root, "电影").unwrap();
         assert_eq!(selection.preview.works[0].query, "Example (2019)");
         assert_eq!(selection.paths, ["电影/Example (2019).mkv"]);
+        assert_eq!(selection.preview.works[0].source_files, selection.paths);
         assert_eq!(scan(&root, "").unwrap().preview.works.len(), 1);
         for path in [
             "../outside",

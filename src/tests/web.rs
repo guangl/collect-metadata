@@ -179,8 +179,17 @@ async fn folder_preview_groups_paths_without_creating_a_batch() {
     assert_eq!(
         preview["works"],
         json!([
-            {"kind":"series", "query":"Dark (2017)", "file_count":2},
-            {"kind":"movie", "query":"Parasite (2019)", "file_count":1}
+            {
+                "kind":"series", "query":"Dark (2017)", "file_count":2,
+                "source_files": [
+                    "Library/Dark (2017)/Season 01/S01E01.mkv",
+                    "Library/Dark (2017)/Season 01/S01E02.mkv"
+                ]
+            },
+            {
+                "kind":"movie", "query":"Parasite (2019)", "file_count":1,
+                "source_files":["Library/Parasite (2019).mp4"]
+            }
         ])
     );
     assert_eq!(preview["files"], 3);
@@ -1144,14 +1153,45 @@ async fn verify_web_routes(test_url: Url) {
     assert!(!config.join("outputs").exists());
 
     api.success("/api/settings/emby", Some(emby_options)).await;
-    let video_batch = api
-        .success("/api/folder-batches", Some(json!(["library/家庭旅行.mov"])))
-        .await["id"]
-        .as_i64()
+    let preview = api
+        .success(
+            "/api/folder-preview",
+            Some(json!([
+                "library/家庭旅行.mov",
+                "library/家庭旅行.1080p.mov",
+                "library/海报电影.mkv"
+            ])),
+        )
+        .await;
+    let selected = preview["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|work| work["query"] == "家庭旅行")
         .unwrap();
+    let submitted = api
+        .success(
+            "/api/folder-batches",
+            Some(selected["source_files"].clone()),
+        )
+        .await;
+    assert_eq!(submitted["works"], 1);
+    assert_eq!(submitted["files"], 2);
+    let video_batch = submitted["id"].as_i64().unwrap();
     let video_view = api.finish(video_batch).await;
-    assert_eq!(video_view["rows"][0]["stage"], "success");
-    assert_eq!(video_view["rows"][0]["title"], "家庭旅行");
+    assert_eq!(video_view["rows"].as_array().unwrap().len(), 1);
+    let video_row = &video_view["rows"][0];
+    assert_eq!(video_row["stage"], "success");
+    assert_eq!(video_row["title"], "家庭旅行");
+    let row_id = video_row["id"].as_i64().unwrap();
+    assert_eq!(
+        api.success(
+            &format!("/api/batches/{video_batch}/rows/{row_id}/files"),
+            None
+        )
+        .await,
+        selected["source_files"]
+    );
     let folder = api
         .success(
             "/api/folder-batches",
