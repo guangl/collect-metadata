@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::Write,
     path::Path,
     sync::LazyLock,
@@ -226,39 +226,6 @@ pub(super) fn documents(
     if series {
         result.insert("tvshow.nfo".to_owned(), work);
         if options.episodes {
-            let paths = source_files
-                .iter()
-                .filter_map(|path| episode_path(path))
-                .collect::<Vec<_>>();
-            let regular_seasons = paths
-                .iter()
-                .map(|&(_, season, _)| season)
-                .filter(|&season| season > 0)
-                .collect::<HashSet<_>>();
-            let bangumi_episodes = record["field_sources"]["episodes"] == "Bangumi";
-            let subject_episodes = bangumi_episodes && regular_seasons.len() == 1;
-            for (name, season, number) in paths {
-                let mut matching =
-                    fields["episodes"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|episode| {
-                            episode["number"].as_u64() == Some(number)
-                                && (episode["season"].as_u64() == Some(season)
-                                    || (subject_episodes
-                                        && season > 0
-                                        && episode["season"].is_null()))
-                        });
-                if let Some(episode) = matching.next()
-                    && (!bangumi_episodes || matching.next().is_none())
-                {
-                    result.insert(
-                        format!("{name}.nfo"),
-                        episode_xml(episode, season, number, options),
-                    );
-                }
-            }
             if source_files.is_empty() {
                 for episode in fields["episodes"].as_array().into_iter().flatten() {
                     if let (Some(name), Some(season), Some(number)) = (
@@ -272,6 +239,14 @@ pub(super) fn documents(
                         );
                     }
                 }
+            } else if let Some(episodes) = fields["episodes"].as_array() {
+                insert_matching_episodes(
+                    &mut result,
+                    episodes,
+                    source_files,
+                    record["field_sources"]["episodes"] == "Bangumi",
+                    options,
+                );
             }
         }
     } else {
@@ -287,6 +262,68 @@ pub(super) fn documents(
         }
     }
     result
+}
+
+fn insert_matching_episodes(
+    result: &mut BTreeMap<String, String>,
+    episodes: &[Value],
+    source_files: &[String],
+    bangumi: bool,
+    options: &OutputOptions,
+) {
+    let paths: Vec<_> = source_files
+        .iter()
+        .filter_map(|path| episode_path(path))
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let mut regular_seasons = paths
+        .iter()
+        .map(|&(_, season, _)| season)
+        .filter(|&season| season > 0);
+    let subject_season = regular_seasons
+        .next()
+        .filter(|first| bangumi && regular_seasons.all(|season| season == *first));
+
+    let mut requested: HashMap<_, _> = paths
+        .iter()
+        .map(|&(_, season, number)| ((season, number), None))
+        .collect();
+    let mut missing = requested.len();
+    for episode in episodes {
+        let season = match &episode["season"] {
+            Value::Null => subject_season,
+            value => value.as_u64(),
+        };
+        let Some(key) = season.zip(episode["number"].as_u64()) else {
+            continue;
+        };
+        let Some(matched) = requested.get_mut(&key) else {
+            continue;
+        };
+        if matched.is_none() {
+            *matched = Some(episode);
+            missing -= 1;
+            if missing == 0 && !bangumi {
+                break;
+            }
+        } else if bangumi {
+            // Removing an ambiguous key prevents later rows from matching it again.
+            requested.remove(&key);
+            if requested.is_empty() {
+                break;
+            }
+        }
+    }
+    for (name, season, number) in paths {
+        if let Some(Some(episode)) = requested.get(&(season, number)) {
+            result.insert(
+                format!("{name}.nfo"),
+                episode_xml(episode, season, number, options),
+            );
+        }
+    }
 }
 
 fn episode_xml(episode: &Value, season: u64, number: u64, options: &OutputOptions) -> String {
@@ -751,6 +788,36 @@ mod tests {
         let docs = documents(&record, &options, &paths, &[]);
         assert_eq!(docs.len(), 1);
         assert!(docs.contains_key("tvshow.nfo"));
+    }
+
+    #[test]
+    fn episode_matches_preserve_source_order_and_skip_ambiguous_bangumi_numbers() {
+        let mut record = json!({
+            "media_type": "series",
+            "field_sources": {"episodes": "Bangumi"},
+            "fields": {"episodes": [
+                {"number": 1, "title": "Subject episode"},
+                {"season": 2, "number": 1, "title": "Season episode"},
+                {"season": 2, "number": 2, "title": "First"},
+                {"season": 2, "number": 2, "title": "Second"},
+                {"season": "2", "number": 3, "title": "Invalid season"},
+                {"season": null, "number": 3, "title": "Third"},
+                {"season": 0, "number": 3, "title": "Special"}
+            ]}
+        });
+        let paths = ["S02E01.mkv", "S02E02.mkv", "S02E03.mkv", "S00E03.mkv"].map(str::to_owned);
+        let options = OutputOptions::default();
+        let docs = documents(&record, &options, &paths, &[]);
+        assert!(!docs.contains_key("S02E01.nfo"));
+        assert!(!docs.contains_key("S02E02.nfo"));
+        assert!(docs["S02E03.nfo"].contains("<title>Third</title>"));
+        assert!(docs["S00E03.nfo"].contains("<title>Special</title>"));
+
+        record["field_sources"]["episodes"] = json!("TMDB");
+        let docs = documents(&record, &options, &paths, &[]);
+        assert!(docs["S02E01.nfo"].contains("<title>Season episode</title>"));
+        assert!(docs["S02E02.nfo"].contains("<title>First</title>"));
+        assert!(!docs.contains_key("S02E03.nfo"));
     }
 
     #[test]

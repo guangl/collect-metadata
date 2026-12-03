@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+use std::{borrow::Cow, cell::OnceCell, collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
 use serde::Serialize;
@@ -185,6 +185,8 @@ pub(super) fn classify_paths(
     let mut skipped = 0;
     let mut unrecognized = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut last_parent = String::new();
+    let mut directory = DirectoryName::default();
     let mut paths = paths;
     paths.sort_unstable();
     for value in paths {
@@ -215,7 +217,12 @@ pub(super) fn classify_paths(
             skipped += 1;
             continue;
         }
-        let Some((kind, query)) = identify(directories, stem) else {
+        let parent = &path[..path.len() - filename[0].len()];
+        if parent != last_parent {
+            parent.clone_into(&mut last_parent);
+            directory = DirectoryName::from_parts(directories);
+        }
+        let Some((kind, query)) = directory.identify(directories, stem) else {
             skipped += 1;
             if unrecognized.len() < 20 {
                 unrecognized.push(path);
@@ -272,8 +279,9 @@ fn video_extension(ext: &str) -> bool {
 }
 
 fn extra(value: &str) -> bool {
+    let lowercase = value.to_ascii_lowercase();
     matches!(
-        value.to_ascii_lowercase().as_str(),
+        lowercase.as_str(),
         "sample"
             | "samples"
             | "trailer"
@@ -290,55 +298,94 @@ fn extra(value: &str) -> bool {
             | "@eadir"
     ) || [".sample", "-sample", ".trailer", "-trailer"]
         .iter()
-        .any(|ending| value.to_ascii_lowercase().ends_with(ending))
+        .any(|ending| lowercase.ends_with(ending))
 }
 
-fn identify(dirs: &[&str], stem: &str) -> Option<(MediaKind, String)> {
-    let raw_stem = stem;
-    let stem = release_title(stem);
-    let episode = EPISODE.find(&stem);
-    let season_dir = dirs.iter().rposition(|part| SEASON.is_match(part));
-    let series = episode.is_some() || season_dir.is_some();
-    let kind = if series {
-        MediaKind::Series
-    } else {
-        MediaKind::Movie
-    };
-    let work_dir = season_dir
-        .and_then(|position| position.checked_sub(1).map(|i| dirs[i]))
-        .or_else(|| dirs.last().copied().filter(|dir| !SEASON.is_match(dir)));
-    let title_stem = episode.map_or(stem.as_ref(), |marker| &stem[..marker.start()]);
-    if let Some(query) = catalog_query(raw_stem).or_else(|| work_dir.and_then(catalog_query)) {
-        return Some((kind, query));
+#[derive(Default)]
+struct DirectoryName {
+    season: bool,
+    work_index: Option<usize>,
+    catalog: OnceCell<Option<String>>,
+    title: OnceCell<Option<(String, Option<u16>)>>,
+}
+
+impl DirectoryName {
+    fn from_parts(dirs: &[&str]) -> Self {
+        let season_dir = dirs.iter().rposition(|part| SEASON.is_match(part));
+        let last_dir = dirs.len().checked_sub(1);
+        let work_index = season_dir
+            .and_then(|position| position.checked_sub(1))
+            .or(last_dir.filter(|index| Some(*index) != season_dir));
+        Self {
+            season: season_dir.is_some(),
+            work_index,
+            ..Self::default()
+        }
     }
-    // Season and episode markers take precedence over a release code inside the show name.
-    if !series
-        && let Some(code) =
-            av_code(&stem).or_else(|| dirs.last().and_then(|dir| av_code(&release_title(dir))))
-    {
-        return Some((MediaKind::Av, code));
-    }
-    let name = clean_title(title_stem).filter(|(name, _)| !generic_file(name));
-    let directory = work_dir
-        .and_then(|dir| clean_title(&release_title(dir)))
-        .filter(|(name, _)| !generic_file(name));
-    let title = if season_dir.is_some() && directory.is_some() {
-        directory?
-    } else if let Some((name, year)) = name {
-        let year = year.or_else(|| {
-            directory
-                .as_ref()
-                .filter(|(title, _)| title.eq_ignore_ascii_case(&name))
-                .and_then(|(_, year)| *year)
+
+    fn identify(&self, dirs: &[&str], raw_stem: &str) -> Option<(MediaKind, String)> {
+        let work_dir = self.work_index.map(|index| dirs[index]);
+        let catalog = catalog_query(raw_stem).or_else(|| {
+            self.catalog
+                .get_or_init(|| work_dir.and_then(catalog_query))
+                .clone()
         });
-        (name, year)
-    } else {
-        directory?
-    };
-    let query = title
-        .1
-        .map_or_else(|| title.0.clone(), |year| format!("{} ({year})", title.0));
-    Some((kind, query))
+        let directory_title = || {
+            self.title
+                .get_or_init(|| {
+                    work_dir
+                        .and_then(|dir| clean_title(&release_title(dir)))
+                        .filter(|(name, _)| !generic_file(name))
+                })
+                .as_ref()
+        };
+        if self.season {
+            if let Some(query) = catalog {
+                return Some((MediaKind::Series, query));
+            }
+            if let Some(title) = directory_title() {
+                return Some((MediaKind::Series, title_query(title.clone())));
+            }
+        }
+        let stem = release_title(raw_stem);
+        let episode = EPISODE.find(&stem);
+        let series = self.season || episode.is_some();
+        let kind = if series {
+            MediaKind::Series
+        } else {
+            MediaKind::Movie
+        };
+        if let Some(query) = catalog {
+            return Some((kind, query));
+        }
+        // Season and episode markers take precedence over a release code inside the show name.
+        if !series
+            && let Some(code) =
+                av_code(&stem).or_else(|| dirs.last().and_then(|dir| av_code(&release_title(dir))))
+        {
+            return Some((MediaKind::Av, code));
+        }
+        let title_stem = episode.map_or(stem.as_ref(), |marker| &stem[..marker.start()]);
+        let name = clean_title(title_stem).filter(|(name, _)| !generic_file(name));
+        let title = if let Some((name, year)) = name {
+            let year = year.or_else(|| {
+                directory_title()
+                    .filter(|(title, _)| title.eq_ignore_ascii_case(&name))
+                    .and_then(|(_, year)| *year)
+            });
+            (name, year)
+        } else {
+            directory_title()?.clone()
+        };
+        Some((kind, title_query(title)))
+    }
+}
+
+fn title_query((name, year): (String, Option<u16>)) -> String {
+    match year {
+        Some(year) => format!("{name} ({year})"),
+        None => name,
+    }
 }
 
 fn generic_file(value: &str) -> bool {
@@ -529,6 +576,7 @@ mod tests {
 
     #[test]
     fn recognizes_special_av_formats_in_files_and_directories() {
+        let identify = |dir, stem| DirectoryName::from_parts(&[dir]).identify(&[dir], stem);
         for (dir, stem, expected) in [
             ("AV", "ABP-123.1080p", "ABP-123"),
             ("AV", "010124_123.1080p", "010124-123"),
@@ -539,10 +587,7 @@ mod tests {
             ("AV", "rj123456-1080p", "RJ-123456"),
             ("My Wife 0123", "video", "MYWIFE-0123"),
         ] {
-            assert_eq!(
-                identify(&[dir], stem),
-                Some((MediaKind::Av, expected.into()))
-            );
+            assert_eq!(identify(dir, stem), Some((MediaKind::Av, expected.into())));
         }
         for stem in [
             "2024-01-31",
@@ -551,12 +596,12 @@ mod tests {
             "Brazzers.24.99.99",
         ] {
             assert!(!matches!(
-                identify(&["movies"], stem),
+                identify("movies", stem),
                 Some((MediaKind::Av, _))
             ));
         }
         assert_eq!(
-            identify(&["Show"], "RJ123456 S01E01"),
+            identify("Show", "RJ123456 S01E01"),
             Some((MediaKind::Series, "RJ123456".into()))
         );
         let preview = preview_folder(vec![
@@ -566,6 +611,31 @@ mod tests {
         .unwrap();
         assert_eq!(preview.works.len(), 1);
         assert_eq!(preview.works[0].file_count, 2);
+    }
+
+    #[test]
+    fn season_files_override_directory_ids_and_fall_back_in_generic_directories() {
+        let paths = [
+            "Media/Show [tmdb-123]/Specials/S00E01.mkv",
+            "Media/Show [tmdb-123]/Specials/S00E02 [bangumi-456].mkv",
+            "Media/TV/Season 01/Other Show S01E01.mkv",
+            "Media/TV/Season 01/Other Show S01E02.mkv",
+            "Media/TV/Season 01/S01E03.mkv",
+        ];
+        let (items, info) = classify_paths(paths.map(String::from).into()).unwrap();
+        let groups: Vec<_> = items
+            .iter()
+            .map(|item| (item.query.as_str(), item.kind, item.source_files.len()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("tmdb:123", MediaKind::Series, 1),
+                ("bangumi:456", MediaKind::Series, 1),
+                ("Other Show", MediaKind::Series, 2),
+            ]
+        );
+        assert_eq!(info.unrecognized, [paths[4]]);
     }
 
     #[test]
