@@ -2,8 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import type { OutputOptions } from "../src/types";
 
+const invoke = vi.fn();
+
 afterEach(() => {
   cleanup();
+  invoke.mockReset();
   delete window.__TAURI__;
   vi.resetModules();
 });
@@ -22,7 +25,7 @@ it("chooses and saves a native output directory and can reconnect PostgreSQL", a
   const establish = vi.fn().mockRejectedValueOnce({
     code: "STORAGE_SETTINGS_FAILED", error: "PostgreSQL 地址无效", diagnostic_id: id,
   }).mockResolvedValue(undefined);
-  const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+  invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     switch (command) {
       case "output_settings": return { root: null, options: initial };
       case "save_output_settings": return { root: null, options: args?.options };
@@ -133,4 +136,53 @@ it("previews a folder and scrapes it locally without Emby or PostgreSQL", async 
     batch: expect.any(Number), row: 1, paths, candidate: null,
   });
   expect(invoke).not.toHaveBeenCalledWith("create_folder_batch", expect.anything());
+});
+
+it("桌面无数据库时只刮削勾选的分组，调整下次选择后仍能确认原作品的候选", async () => {
+  const episodes = ["媒体/暗黑/S01E01.mkv", "媒体/暗黑/S01E02.mkv"];
+  const movie = "媒体/寄生虫 (2019).mkv";
+  const selection = { folder: "/Volumes/媒体", paths: [movie, ...episodes], preview: {
+    files: 3, skipped: 0, unrecognized: [], works: [
+      { kind: "movie", query: "寄生虫", file_count: 1, source_files: [movie] },
+      { kind: "series", query: "暗黑", file_count: 2, source_files: episodes },
+    ],
+  } };
+  const match = { id: "70523", provider: "tmdb", title: "Dark", year: 2017, original_languages: ["de"] };
+  const scrape = vi.fn()
+    .mockResolvedValueOnce({ stage: "choice", candidates: [match], message: null, result: null, output: null })
+    .mockResolvedValueOnce({ stage: "success", candidates: null, message: null, result: null, output: null });
+  invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    switch (command) {
+      case "storage_configured": case "ai_status": return false;
+      case "emby_catalog": return null;
+      case "choose_media_folder": return structuredClone(selection);
+      case "scrape_folder_work": return scrape(args);
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  window.__TAURI__ = { core: { invoke } };
+  const { App } = await import("../src/main");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "选择媒体文件夹" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "寄生虫" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始刮削元数据" }));
+  await screen.findByRole("combobox", { name: "候选作品" });
+  expect(scrape).toHaveBeenCalledTimes(1);
+  const firstRequest = scrape.mock.calls[0][0];
+  expect(firstRequest).toEqual({ batch: expect.any(Number), row: expect.any(Number), paths: episodes, candidate: null });
+  fireEvent.click(screen.getByRole("button", { name: "重新选择作品" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "暗黑" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "寄生虫" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回刮削结果" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "候选作品" }), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "采集所选作品" }));
+  await waitFor(() => expect(scrape).toHaveBeenCalledTimes(2));
+  expect(scrape.mock.calls[1][0]).toEqual({ ...firstRequest, candidate: { id: match.id, provider: match.provider } });
+  expect(invoke.mock.calls.some(([command]) => command === "create_folder_batch")).toBe(false);
+
+  const replace = screen.getByRole("button", { name: "更换媒体文件夹" });
+  await waitFor(() => expect(replace).toHaveProperty("disabled", false));
+  fireEvent.click(replace);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "暗黑" })).toHaveProperty("checked", true));
+  expect(screen.queryByRole("combobox", { name: "候选作品" })).toBeNull();
 });

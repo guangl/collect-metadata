@@ -25,6 +25,10 @@ export interface FolderSelection {
   preview: FolderPreview;
 }
 
+export interface FolderDraft extends FolderSelection {
+  selectedWorks: FolderPreview["works"];
+}
+
 export interface FolderBatchResult {
   id: number | null;
   works: number;

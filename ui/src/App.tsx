@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getStorageStatus } from "./api";
 import { BackgroundTasks } from "./batch/BackgroundTasks";
 import { Batch } from "./batch/Batch";
-import type { FolderSelection } from "./batch/engine";
+import type { FolderDraft } from "./batch/engine";
 import { ExternalLink } from "./Catalog";
 import { History } from "./History";
 import { Settings, type SettingsSection } from "./Settings";
@@ -32,7 +32,7 @@ export function App() {
   const [notice, setNotice] = useState<{ message: string; kind?: "error"; batch?: number } | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<number | null>(null);
   const [databaseVersion, setDatabaseVersion] = useState(0);
-  const [folderSelection, setFolderSelection] = useState<FolderSelection | null>(null);
+  const [folderSelection, setFolderSelection] = useState<FolderDraft | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("output");
   const noticeBatch = notice?.batch;
 
