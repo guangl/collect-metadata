@@ -25,6 +25,7 @@ extern "C" {
 impl Workspace {
     fn install_folder(&mut self, v: Value) {
         if !v.is_null() {
+            self.folder_selection = vec![true; arr(&v["preview"]["works"]).len()];
             self.selection = v;
             self.local_results.clear();
             self.offset = 0;
@@ -90,7 +91,11 @@ impl Workspace {
         let jobs: Vec<_> = works
             .iter()
             .enumerate()
-            .filter(|(i, _)| choice.as_ref().is_none_or(|(n, _)| n == i))
+            .filter(|(i, _)| {
+                choice
+                    .as_ref()
+                    .map_or(self.folder_selection[*i], |(n, _)| n == i)
+            })
             .map(|(i, v)| {
                 (
                     i,
@@ -101,6 +106,9 @@ impl Workspace {
                 )
             })
             .collect();
+        if jobs.is_empty() {
+            return;
+        }
         if choice.is_none() {
             self.local_batch = -(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -217,19 +225,26 @@ impl Workspace {
             preview["files"],
             preview["skipped"]
         ));
-        let mut actions = row();
+        let selected_count = self.folder_selection.iter().filter(|&&v| v).count();
+        let mut actions = row().child(format!("已选 {selected_count} 部作品"));
         #[cfg(not(target_family = "wasm"))]
-        {
+        if selected_count > 0 {
             actions = actions.child(self.action("local", "在本机刮削", cx, |s, _, cx| {
                 s.run_local(None, cx)
             }));
         }
-        if has_queue {
+        if has_queue && selected_count > 0 {
+            let paths: Vec<_> = works
+                .iter()
+                .zip(&self.folder_selection)
+                .filter(|(_, selected)| **selected)
+                .flat_map(|(work, _)| arr(&work["source_files"]))
+                .collect();
             actions = actions.child(self.submit(
                 "queue-folder",
                 "提交后台刮削",
                 "/api/folder-batches".into(),
-                self.selection["paths"].clone(),
+                json!(paths),
                 cx,
             ));
         }
@@ -241,6 +256,20 @@ impl Workspace {
                 .rounded_md()
                 .bg(rgb(0xffffff))
                 .child(label(work, "query"))
+                .child(self.action(
+                    format!("toggle-work-{i}"),
+                    if self.folder_selection[i] {
+                        "取消选择"
+                    } else {
+                        "选择作品"
+                    },
+                    cx,
+                    move |s, _, _| {
+                        if !s.busy {
+                            s.folder_selection[i] = !s.folder_selection[i];
+                        }
+                    },
+                ))
                 .child(hint(format!("{} 个媒体文件", work["file_count"])));
             if let Some(result) = self.local_results.get(i).filter(|v| !v.is_null()) {
                 card = card.child(format!(

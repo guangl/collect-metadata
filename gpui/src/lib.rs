@@ -134,6 +134,7 @@ struct Workspace {
     confirm: Option<PendingAction>,
     detail: Option<Value>,
     selection: Value,
+    folder_selection: Vec<bool>,
     local_results: Vec<Value>,
     #[cfg(not(target_family = "wasm"))]
     local_batch: i64,
@@ -228,6 +229,7 @@ impl Workspace {
             confirm: None,
             detail: None,
             selection: Value::Null,
+            folder_selection: vec![],
             local_results: vec![],
             #[cfg(not(target_family = "wasm"))]
             local_batch: 0,

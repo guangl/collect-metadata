@@ -126,7 +126,7 @@ it("previews a folder and scrapes it locally without Emby or PostgreSQL", async 
   const { App } = await import("../src/main");
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "选择媒体文件夹" }));
-  await screen.findByRole("region", { name: "文件夹作品" });
+  await screen.findByRole("region", { name: "本地文件夹刮削" });
   expect(screen.getByTitle("剧集")).toBeTruthy();
   expect(screen.getByText("识别到 1 部作品，关联 2 个文件，跳过 1 个文件。")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "开始刮削元数据" }));
