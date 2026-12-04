@@ -90,6 +90,21 @@ pub(crate) struct ExportPlan {
     pub(super) options: OutputOptions,
 }
 
+#[cfg(feature = "native")]
+impl ExportPlan {
+    pub(crate) fn local_directory(directory: &Path) -> Result<Self, String> {
+        let root = directory.canonicalize().map_err(|_| "无法访问输出目录。")?;
+        if !directory.is_absolute() || !root.is_dir() {
+            return Err("请选择本机输出目录。".into());
+        }
+        Ok(Self {
+            owner: uuid::Uuid::new_v4().to_string(),
+            directory: Some(root),
+            options: OutputOptions { emby_nfo: true, ..OutputOptions::default() },
+        })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct SavedSettings {
     owner: String,

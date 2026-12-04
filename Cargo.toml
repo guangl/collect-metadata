@@ -8,6 +8,7 @@ default-run = "collect-metadata-web"
 [features]
 default = ["web"]
 local-folder = []
+native = ["local-folder"]
 desktop = ["local-folder", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 web = ["dep:tower-http", "dep:axum", "dep:jiff", "tokio/net", "tokio/rt-multi-thread"]
@@ -21,6 +22,11 @@ required-features = ["desktop"]
 name = "collect-metadata-web"
 path = "src/bin/collect-metadata-web.rs"
 required-features = ["web"]
+
+[[bin]]
+name = "collect-metadata-engine"
+path = "src/bin/collect-metadata-engine.rs"
+required-features = ["native"]
 
 [dependencies]
 tower-http = { version = "0.6", features = ["fs"], optional = true }

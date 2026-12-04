@@ -64,6 +64,11 @@ impl Collector {
         Self::new(options).map_err(|error| error.to_string())
     }
 
+    #[cfg(feature = "native")]
+    pub fn without_database() -> Result<Self, String> {
+        Self::new(None).map_err(|e| e.to_string())
+    }
+
     pub fn from_database_url(url: &str) -> Result<Self, String> {
         let options = url
             .trim()

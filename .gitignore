@@ -10,3 +10,6 @@
 /emby-plugin/obj/
 /emby-plugin-tests/bin/
 /emby-plugin-tests/obj/
+
+/native/windows/bin/
+/native/windows/obj/
