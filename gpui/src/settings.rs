@@ -44,7 +44,12 @@ impl Workspace {
             ),
             "output" => {
                 let mut v = self.draft.clone();
-                for key in ["directory", "filename_prefix", "directory_template"] {
+                for key in [
+                    "directory",
+                    "filename_prefix",
+                    "directory_template",
+                    "episode_template",
+                ] {
                     v[key] = json!(self.field_value(key, cx));
                 }
                 if let Some(paths) = v["emby_paths"].as_array_mut() {
@@ -153,6 +158,10 @@ impl Workspace {
                     ("directory", "输出目录"),
                     ("directory_template", "作品目录名"),
                     ("filename_prefix", "文件名前缀"),
+                    (
+                        "episode_template",
+                        "单集前缀 · 例如 ${title} S${seasonFormat}E${episodeFormat}",
+                    ),
                 ] {
                     let text = label(&self.draft, key);
                     out = out.child(self.field(key, title, &text, false, w, cx));

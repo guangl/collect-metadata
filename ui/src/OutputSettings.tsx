@@ -1,3 +1,4 @@
+import { NamingEditor } from "./NamingEditor";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getOutputSettings, pickOutputDirectory, saveOutputSettings } from "./api";
@@ -31,11 +32,6 @@ const roles: Record<PortraitRole, string> = {
   writer: "编剧",
   crew: "其他幕后人员",
 };
-
-function exampleName(template: string) {
-  const tokens: Record<string, string> = { title: "寄生虫", year: "2019", id: "TMDB-movie-496243", type: "movie", row: "7" };
-  return template.trim().replace(/\{([a-z]+)\}/g, (placeholder, key: string) => tokens[key] ?? placeholder);
-}
 
 export function OutputSettings() {
   const [settings, setSettings] = useState<OutputSettingsView | null>(null);
@@ -129,21 +125,7 @@ export function OutputSettings() {
               onClick={choose}>选择目录</button>}
           </div>
           {settings.root && <p className="muted">容器根目录 <code>{settings.root}</code></p>}
-          <fieldset className="output-naming" disabled={busy !== null}>
-            <legend>输出命名</legend>
-            <label className="batch-input" htmlFor="directory-name">作品目录名</label>
-            <input className="field w-full" id="directory-name" value={options.directory_template} maxLength={160}
-              placeholder="work-{row}" onChange={(event) => change("directory_template", event.target.value)} />
-            <label className="batch-input" htmlFor="filename-prefix">资料文件名前缀</label>
-            <input className="field w-full" id="filename-prefix" value={options.filename_prefix} maxLength={160}
-              placeholder="例如 {title}" onChange={(event) => change("filename_prefix", event.target.value)} />
-            <p className="muted">可用 <code>{"{title} {year} {id} {type} {row}"}</code>。Emby NFO 按视频名生成。</p>
-            <output className="naming-preview">
-              <span>目录示例</span>
-              <code>{exampleName(options.directory_template) && options.directory_template.trim() !== "work-{row}"
-                ? exampleName(options.directory_template) + "-7" : "work-7"}/{exampleName(options.filename_prefix) ? exampleName(options.filename_prefix) + "-" : ""}metadata.json</code>
-            </output>
-          </fieldset>
+          <NamingEditor options={options} disabled={busy !== null} onChange={change} />
           <div className="output-groups grid w-full gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <fieldset disabled={busy !== null}>
               <legend>元数据</legend>

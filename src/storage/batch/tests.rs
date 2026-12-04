@@ -42,14 +42,31 @@ async fn postgres_complete_bangumi_archives_keep_part_order_and_ignore_stale_row
     .await
     .unwrap();
     let episodes = store.archived_bangumi_episodes(&[12, 11]).await.unwrap();
-    let sorts: Vec<_> = episodes.iter().map(|entry| entry["sort"].as_u64().unwrap()).collect();
+    let sorts: Vec<_> = episodes
+        .iter()
+        .map(|entry| entry["sort"].as_u64().unwrap())
+        .collect();
     assert_eq!(sorts, [25, 26, 27]);
-    assert!(store.archived_bangumi_episodes(&[12, 99]).await.unwrap().is_empty());
-    sqlx::query("UPDATE collect_metadata_anime_subjects SET expected_episodes=2 WHERE bangumi_id=11")
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    assert!(store.archived_bangumi_episodes(&[12, 11]).await.unwrap().is_empty());
+    assert!(
+        store
+            .archived_bangumi_episodes(&[12, 99])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query(
+        "UPDATE collect_metadata_anime_subjects SET expected_episodes=2 WHERE bangumi_id=11",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    assert!(
+        store
+            .archived_bangumi_episodes(&[12, 11])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     store.pool.close().await;
     sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
@@ -532,6 +549,74 @@ async fn postgres_batch_controls_are_persisted_and_revoke_active_claims() {
 
     after_cancel.pool.close().await;
     restarted.pool.close().await;
+    store.pool.close().await;
+    sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 COLLECT_METADATA_TEST_POSTGRES 指向可创建测试 schema 的 PostgreSQL"]
+async fn postgres_emby_status_is_scoped_to_server_and_successful_jobs_cover_their_episodes() {
+    let (admin, options, schema) = test_database().await;
+    let store = Store::connect(&options).await.unwrap();
+    let url = "https://emby.example/emby/web/index.html#!/item?id=31";
+    let movie = "https://emby.example/emby/web/index.html#!/item?id=44";
+    let series_record = json!({"media_type":"series","fields":{"title":"Show"},"sources":[
+        {"provider":"Emby","url":url,"data":{"item":{"Id":"31","Type":"Series"},"children":[
+            {"Id":"32","Type":"Season"},{"Id":"33","Type":"Episode"}
+        ]}}
+    ]});
+    let saved = store.save("Emby-31", &series_record).await.unwrap();
+    let incomplete = store
+        .save(
+            "Emby-44",
+            &json!({"fields":{"title":"Partial"},"sources":[{"provider":"Emby","url":movie}]}),
+        )
+        .await
+        .unwrap();
+    let batch = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO collect_metadata_batches DEFAULT VALUES RETURNING id",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO collect_metadata_batch_rows(batch_id,kind,query,stage,snapshot_id)
+            VALUES($1,'series','emby:31','success',$2),($1,'movie','emby:44','partial',$3)",
+    )
+    .bind(batch)
+    .bind(saved.id)
+    .bind(incomplete.id)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let targets = [
+        ("31", "Emby-31", url),
+        ("44", "Emby-44", movie),
+        (
+            "other",
+            "Emby-31",
+            "https://other.example/emby/web/index.html#!/item?id=31",
+        ),
+    ]
+    .map(|(id, code, url)| (id.to_owned(), code.to_owned(), url.to_owned()));
+    let statuses = store.emby_work_states(&targets).await.unwrap();
+    assert_eq!(statuses.get("31"), Some(&true));
+    assert_eq!(statuses.get("44"), Some(&false));
+    assert!(!statuses.contains_key("other"));
+    assert_eq!(
+        store.emby_series_children("Emby-31", url).await.unwrap(),
+        ["33".to_owned()].into_iter().collect()
+    );
+    assert!(
+        store
+            .emby_series_children("Emby-31", movie)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     store.pool.close().await;
     sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)

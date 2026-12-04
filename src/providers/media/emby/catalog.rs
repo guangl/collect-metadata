@@ -16,6 +16,8 @@ const EPISODE_SUMMARY_FIELDS: &str = "PremiereDate,CommunityRating";
 
 #[derive(Serialize)]
 pub struct EmbyWorkPreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) scraped: Option<bool>,
     pub(crate) id: String,
     pub(crate) kind: MediaKind,
     pub(crate) title: String,
@@ -46,20 +48,22 @@ pub struct EmbyLibraryPreview {
 
 #[derive(Serialize)]
 pub struct EmbySeriesPreview {
-    seasons: Vec<EmbySeasonPreview>,
+    pub(crate) seasons: Vec<EmbySeasonPreview>,
     partial: bool,
 }
 
 #[derive(Default, Serialize)]
-struct EmbySeasonPreview {
+pub(crate) struct EmbySeasonPreview {
     number: Option<u64>,
     title: Option<String>,
-    episodes: Vec<EmbyEpisodePreview>,
+    pub(crate) episodes: Vec<EmbyEpisodePreview>,
 }
 
 #[derive(Serialize)]
-struct EmbyEpisodePreview {
-    id: String,
+pub(crate) struct EmbyEpisodePreview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) scraped: Option<bool>,
+    pub(crate) id: String,
     number: Option<u64>,
     last_number: Option<u64>,
     title: String,
@@ -130,6 +134,7 @@ impl Emby {
                     .filter(|value| !value.trim().is_empty())
                     .unwrap_or(id);
                 Some(EmbyWorkPreview {
+                scraped: None,
                     id: id.to_owned(),
                     kind,
                     title: title.to_owned(),
@@ -270,6 +275,7 @@ impl Emby {
                 ..Default::default()
             });
             group.episodes.push(EmbyEpisodePreview {
+                scraped: None,
                 id: id.to_owned(),
                 number: item["IndexNumber"].as_u64(),
                 last_number: item["IndexNumberEnd"].as_u64(),

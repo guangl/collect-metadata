@@ -4,8 +4,11 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 
 use crate::{
-    Collector, EmbyLibraryPreview, EmbyPreviewImage, EmbySeriesPreview, EmbyWorkPreview, MediaKind, ScrapeSourceLink,
-    providers::media::emby::{EPISODE_QUERY_PREFIX, Emby, is_item_id, source_links::work_source_links},
+    Collector, EmbyLibraryPreview, EmbyPreviewImage, EmbySeriesPreview, EmbyWorkPreview, MediaKind,
+    ScrapeSourceLink,
+    providers::media::emby::{
+        EPISODE_QUERY_PREFIX, Emby, is_item_id, source_links::work_source_links,
+    },
 };
 
 use super::{BatchItemInput, MatchMode};
@@ -116,6 +119,24 @@ impl Collector {
         .await
     }
 
+    async fn catalog_states(
+        &self,
+        emby: &Emby,
+        ids: Vec<&str>,
+    ) -> Result<std::collections::HashMap<String, bool>, String> {
+        let targets = ids
+            .into_iter()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    format!("Emby-{id}"),
+                    emby.work_url(id).to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.require_store().await?.emby_work_states(&targets).await
+    }
+
     pub async fn emby_catalog(&self) -> Result<Option<Vec<EmbyLibraryPreview>>, String> {
         let Some(emby) = self
             .emby_settings()
@@ -123,7 +144,22 @@ impl Collector {
         else {
             return Ok(None);
         };
-        self.read_emby_catalog(&emby).await.map(Some)
+        let mut libraries = self.read_emby_catalog(&emby).await?;
+        if let Ok(states) = self
+            .catalog_states(
+                &emby,
+                libraries
+                    .iter()
+                    .flat_map(|l| l.works.iter().map(|w| w.id.as_str()))
+                    .collect(),
+            )
+            .await
+        {
+            for work in libraries.iter_mut().flat_map(|l| &mut l.works) {
+                work.scraped = states.get(&work.id).copied();
+            }
+        }
+        Ok(Some(libraries))
     }
 
     pub async fn emby_preview_image(
@@ -138,7 +174,10 @@ impl Collector {
     }
 
     pub async fn emby_work_sources(&self, id: &str) -> Result<Vec<ScrapeSourceLink>, String> {
-        let item = self.emby_connection()?.source_link_item(&self.client, id).await?;
+        let item = self
+            .emby_connection()?
+            .source_link_item(&self.client, id)
+            .await?;
         let mut sidecar_urls = Vec::new();
         if item["Type"] != "Series"
             && let Some(path) = item["Path"].as_str()
@@ -167,21 +206,71 @@ impl Collector {
     }
 
     pub async fn emby_series_preview(&self, id: &str) -> Result<EmbySeriesPreview, String> {
-        self.emby_connection()?
-            .series_preview(&self.client, id)
-            .await
+        let emby = self.emby_connection()?;
+        let mut series = emby.series_preview(&self.client, id).await?;
+        if let Ok(store) = self.require_store().await
+            && let Ok(states) = self
+                .catalog_states(
+                    &emby,
+                    series
+                        .seasons
+                        .iter()
+                        .flat_map(|s| s.episodes.iter().map(|e| e.id.as_str()))
+                        .collect(),
+                )
+                .await
+            && let Ok(covered) = store
+                .emby_series_children(&format!("Emby-{id}"), emby.work_url(id).as_str())
+                .await
+        {
+            for e in series.seasons.iter_mut().flat_map(|s| &mut s.episodes) {
+                e.scraped = if covered.contains(&e.id) {
+                    Some(true)
+                } else {
+                    states.get(&e.id).copied()
+                };
+            }
+        }
+        Ok(series)
     }
 
     pub async fn import_emby_catalog(&self) -> Result<i64, String> {
+        self.import_emby_catalog_mode(false).await
+    }
+
+    pub async fn import_emby_catalog_mode(&self, unfinished_only: bool) -> Result<i64, String> {
         let emby = self.emby_connection()?;
         let libraries = self.read_emby_catalog(&emby).await?;
+        let states = if unfinished_only {
+            self.catalog_states(
+                &emby,
+                libraries
+                    .iter()
+                    .flat_map(|l| l.works.iter().map(|w| w.id.as_str()))
+                    .collect(),
+            )
+            .await?
+        } else {
+            Default::default()
+        };
         let mut seen = HashSet::new();
         let works = libraries
             .into_iter()
             .flat_map(|library| library.works)
-            .filter(|work| seen.insert(work.id.clone()));
-        self.save_emby_batch("Emby · 全部媒体库", emby_batch_items(works))
-            .await
+            .filter(|work| states.get(&work.id) != Some(&true) && seen.insert(work.id.clone()));
+        let items = emby_batch_items(works);
+        if unfinished_only && items.is_empty() {
+            return Err("没有待补刮的 Emby 作品。".into());
+        }
+        self.save_emby_batch(
+            if unfinished_only {
+                "Emby · 未完成作品"
+            } else {
+                "Emby · 全部媒体库"
+            },
+            items,
+        )
+        .await
     }
 
     pub async fn import_emby_library(&self, id: &str) -> Result<i64, String> {

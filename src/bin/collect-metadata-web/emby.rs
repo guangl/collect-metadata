@@ -25,6 +25,7 @@ pub(super) fn routes() -> Router<Arc<Collector>> {
         .route("/api/emby/import", post(import_emby))
         .route("/api/emby/preview", post(preview_emby))
         .route("/api/emby/catalog", get(emby_catalog))
+        .route("/api/emby/import-unfinished", post(import_unfinished))
         .route("/api/emby/import-all", post(import_emby_catalog))
         .route("/api/emby/import-selection", post(import_emby_selection))
         .route("/api/emby/items/{id}/scrape", post(import_emby_item))
@@ -91,6 +92,11 @@ async fn import_emby_catalog(State(collector): AppState) -> Result<impl IntoResp
         .import_emby_catalog()
         .await
         .map(|id| (StatusCode::CREATED, Json(id)))
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, ErrorCode::EmbyImportFailed, error))
+}
+
+async fn import_unfinished(State(collector): AppState) -> Result<impl IntoResponse, ApiError> {
+    collector.import_emby_catalog_mode(true).await.map(|id| (StatusCode::CREATED, Json(id)))
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, ErrorCode::EmbyImportFailed, error))
 }
 

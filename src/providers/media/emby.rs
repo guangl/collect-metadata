@@ -122,6 +122,10 @@ impl Emby {
         self.base.as_str()
     }
 
+    pub(crate) fn work_url(&self, id: &str) -> Url {
+        self.endpoint(&format!("web/index.html#!/item?id={id}"))
+    }
+
     fn endpoint(&self, path: &str) -> Url {
         self.base.join(path).expect("static Emby API path")
     }

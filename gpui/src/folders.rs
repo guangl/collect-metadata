@@ -22,7 +22,136 @@ extern "C" {
     fn choose_files() -> js_sys::Promise;
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+pub(super) struct FolderBrowser {
+    segments: Vec<String>,
+    offset: usize,
+}
+
 impl Workspace {
+    #[cfg(not(target_family = "wasm"))]
+    fn browse_local(&mut self, cx: &mut Context<Self>) -> Div {
+        let mut out =
+            column().child(self.action("open-browser", "打开浏览目录", cx, |s, _, cx| {
+                if s.busy {
+                    return;
+                }
+                let picked = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("打开浏览目录".into()),
+                });
+                let backend = s.backend.clone();
+                s.execute(
+                    async move {
+                        match picked
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| e.to_string())?
+                            .and_then(|mut p| p.pop())
+                        {
+                            Some(path) => backend.remember_directory(path).await,
+                            None => Ok(Value::Null),
+                        }
+                    },
+                    Box::new(|s, v, _| {
+                        if !v.is_null() {
+                            s.browser = Default::default();
+                            s.refresh();
+                            s.known.insert("local-browser/list/[]".into(), Rc::new(v));
+                        }
+                    }),
+                    cx,
+                );
+            }));
+        let args = json!(self.browser.segments);
+        let path = format!("local-browser/list/{args}");
+        let Some(listing) = self.fetch(&path, cx) else {
+            return out.child(self.message(&path));
+        };
+        if listing.is_null() {
+            return out;
+        }
+        let root = label(&listing, "root");
+        out = out.child(format!("{}/{}", root, self.browser.segments.join("/")));
+        let mut controls = row();
+        if !self.browser.segments.is_empty() {
+            controls = controls.child(self.action("browser-up", "上一级", cx, |s, _, _| {
+                s.browser.segments.pop();
+                s.browser.offset = 0;
+            }));
+        }
+        controls = controls.child(self.action(
+            "browser-preview",
+            "预览刮削此文件夹",
+            cx,
+            move |s, _, cx| {
+                let backend = s.backend.clone();
+                let path = format!("local-browser/preview/{args}");
+                s.execute(
+                    async move { backend.request(path, None).await },
+                    Box::new(|s, v, _| s.install_folder(v)),
+                    cx,
+                );
+            },
+        ));
+        let entries = arr(&listing["entries"]);
+        if self.browser.offset > 0 {
+            controls = controls.child(self.action("browser-prev", "上一页", cx, |s, _, _| {
+                s.browser.offset = s.browser.offset.saturating_sub(36)
+            }));
+        }
+        if self.browser.offset + 36 < entries.len() {
+            controls = controls.child(self.action("browser-next", "下一页", cx, |s, _, _| {
+                s.browser.offset += 36
+            }));
+        }
+        out = out.child(controls);
+        for (index, entry) in entries
+            .iter()
+            .enumerate()
+            .skip(self.browser.offset)
+            .take(36)
+        {
+            let name = label(entry, "name");
+            let directory = entry["directory"] == true;
+            let mut parts = self.browser.segments.clone();
+            parts.push(name.clone());
+            let kind = if directory {
+                "directory-art"
+            } else {
+                "file-art"
+            };
+            let path = format!("local-browser/{kind}/{}", json!(parts));
+            let mut line = row();
+            if let Some(image) = self.cached_image(format!("{root}:{path}"), path, cx) {
+                line = line.child(
+                    img(image)
+                        .w(px(40.))
+                        .h(px(52.))
+                        .object_fit(ObjectFit::Cover),
+                );
+            }
+            if directory {
+                line = line.child(self.action(
+                    format!("browse-dir-{index}"),
+                    name,
+                    cx,
+                    move |s, _, _| {
+                        s.browser.segments = parts.clone();
+                        s.browser.offset = 0;
+                    },
+                ));
+            } else {
+                line = line.child(name);
+            }
+            out = out.child(line);
+        }
+        out
+    }
+
     fn install_folder(&mut self, v: Value) {
         if !v.is_null() {
             self.folder_selection = vec![true; arr(&v["preview"]["works"]).len()];
@@ -156,6 +285,10 @@ impl Workspace {
             cx,
             |s, _, cx| s.choose_folder(cx),
         ));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            out = out.child(self.browse_local(cx));
+        }
         #[cfg(target_family = "wasm")]
         {
             let path = format!("/api/media-folders?path={}", segment(&self.mount));

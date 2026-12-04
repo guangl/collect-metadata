@@ -105,6 +105,33 @@ impl Backend {
     }
 
     pub async fn bytes(&self, path: String, body: Option<Value>) -> Result<Vec<u8>, String> {
+        if let Some(rest) = path.strip_prefix("local-browser/") {
+            let (action, arguments) = rest.split_once('/').ok_or("本地浏览参数无效")?;
+            let parts: Vec<String> = serde_json::from_str(arguments).map_err(|e| e.to_string())?;
+            let config = self.root.join("browse-root.json");
+            let action = action.to_owned();
+            return self
+                .runtime
+                .spawn_blocking(move || {
+                    use collect_metadata::folder_browser;
+                    let Some(root) = folder_browser::load_root(&config)? else {
+                        return Ok(Vec::new());
+                    };
+                    match action.as_str() {
+                        "list" => serde_json::to_vec(&folder_browser::list(&root, &parts)?)
+                            .map_err(|e| e.to_string()),
+                        "preview" => serde_json::to_vec(&folder_browser::preview(&root, &parts)?)
+                            .map_err(|e| e.to_string()),
+                        "directory-art" | "file-art" => {
+                            folder_browser::poster(&root, &parts, action == "directory-art")
+                                .ok_or_else(|| "无本地封面".into())
+                        }
+                        _ => Err("本地浏览操作无效".into()),
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if path == "/api/settings/postgres"
             && let Some(url) = body.as_ref().and_then(Value::as_str)
         {
@@ -150,6 +177,18 @@ impl Backend {
                     return Err(super::response_error(status.as_u16(), &bytes));
                 }
                 Ok(bytes.to_vec())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn remember_directory(&self, path: PathBuf) -> Result<Value, String> {
+        let config = self.root.join("browse-root.json");
+        self.runtime
+            .spawn_blocking(move || {
+                let listing = collect_metadata::folder_browser::list(&path, &[])?;
+                collect_metadata::folder_browser::save_root(&config, &path)?;
+                serde_json::to_value(listing).map_err(|e| e.to_string())
             })
             .await
             .map_err(|e| e.to_string())?

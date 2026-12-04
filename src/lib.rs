@@ -26,6 +26,10 @@ pub use batch::{
     preview_folder,
 };
 #[cfg(feature = "local-folder")]
-pub use batch::{FolderWorkResult, scan_folder_paths, scan_native_folder};
+pub use batch::{FolderWorkResult, preview_native_open_folder, scan_folder_paths, scan_native_folder};
 #[cfg(feature = "web")]
 pub use batch::{AutoScrape, browse_mounted_folders, scan_mounted_folder};
+
+#[cfg(feature = "local-folder")]
+#[path = "desktop/folder_browser.rs"]
+pub mod folder_browser;

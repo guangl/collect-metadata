@@ -134,6 +134,8 @@ struct Workspace {
     confirm: Option<PendingAction>,
     detail: Option<Value>,
     selection: Value,
+    #[cfg(not(target_family = "wasm"))]
+    browser: folders::FolderBrowser,
     folder_selection: Vec<bool>,
     local_results: Vec<Value>,
     #[cfg(not(target_family = "wasm"))]
@@ -229,6 +231,8 @@ impl Workspace {
             confirm: None,
             detail: None,
             selection: Value::Null,
+            #[cfg(not(target_family = "wasm"))]
+            browser: Default::default(),
             folder_selection: vec![],
             local_results: vec![],
             #[cfg(not(target_family = "wasm"))]

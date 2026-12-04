@@ -13,6 +13,15 @@ impl Workspace {
             return None;
         }
         let key = format!("/api/emby/images/{}/{kind}?v={}", segment(id), segment(tag));
+        self.cached_image(key.clone(), key, cx)
+    }
+
+    pub(super) fn cached_image(
+        &mut self,
+        key: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Image>> {
         if let Some(image) = self.posters.get(&key) {
             return image.clone();
         }
@@ -24,7 +33,7 @@ impl Workspace {
         let slots = self.image_slots.clone();
         cx.spawn(async move |this, cx| {
             let _slot = slots.acquire().await;
-            if let Ok(bytes) = backend.bytes(key.clone(), None).await {
+            if let Ok(bytes) = backend.bytes(path, None).await {
                 let format = if bytes.starts_with(b"\x89PNG") {
                     ImageFormat::Png
                 } else if bytes.starts_with(b"RIFF") {
@@ -150,13 +159,21 @@ impl Workspace {
                 },
             ));
         if queue {
-            tools = tools.child(self.submit(
-                "all-libraries",
-                "刮削全部媒体库",
-                "/api/emby/import-all".into(),
-                Value::Null,
-                cx,
-            ));
+            tools = tools
+                .child(self.submit(
+                    "unfinished",
+                    "刮削未完成作品",
+                    "/api/emby/import-unfinished".into(),
+                    Value::Null,
+                    cx,
+                ))
+                .child(self.submit(
+                    "all-libraries",
+                    "刮削全部媒体库",
+                    "/api/emby/import-all".into(),
+                    Value::Null,
+                    cx,
+                ));
         }
         if !self.selected.is_empty() {
             let items: Vec<_> = arr(&lib["works"])
@@ -280,6 +297,9 @@ impl Workspace {
                     })
                     .ghost(),
                 );
+            if let Some(done) = work["scraped"].as_bool() {
+                tile = tile.child(hint(if done { "已刮削" } else { "部分完成" }));
+            }
             let missing_count = missing
                 .as_ref()
                 .map(|m| arr(&m[&select]).len())
@@ -473,11 +493,13 @@ impl Workspace {
                         cx,
                     )
                 };
-                out = out.child(
-                    row()
-                        .child(self.show_data(eid, name, path, cx))
-                        .child(action),
-                );
+                let mut episode = row().child(self.show_data(eid, name, path, cx));
+                if e["scraped"] == true {
+                    episode = episode.child(hint("已刮削"));
+                } else {
+                    episode = episode.child(action);
+                }
+                out = out.child(episode);
             }
         } else if path.ends_with("/sources") {
             for (i, source) in arr(&data).iter().enumerate() {

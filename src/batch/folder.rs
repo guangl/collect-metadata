@@ -84,6 +84,15 @@ pub fn scan_folder_paths(root: &std::path::Path) -> Result<Vec<String>, String> 
 }
 
 #[cfg(feature = "local-folder")]
+pub fn preview_native_open_folder(
+    directory: &cap_std::fs::Dir,
+    path: &std::path::Path,
+) -> Result<FolderSelection, String> {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("媒体目录");
+    FolderSelection::new(path.to_string_lossy().into_owned(), scan_open_folder(directory, name)?)
+}
+
+#[cfg(feature = "local-folder")]
 pub fn scan_native_folder(root: &std::path::Path) -> Result<FolderSelection, String> {
     FolderSelection::new(
         root.to_string_lossy().into_owned(),

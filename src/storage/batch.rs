@@ -23,6 +23,48 @@ use super::Store;
 const CLAIM_LOCK: i64 = 414290618;
 
 impl Store {
+    pub(crate) async fn emby_work_states(
+        &self,
+        targets: &[(String, String, String)],
+    ) -> Result<std::collections::HashMap<String, bool>, String> {
+        if targets.is_empty() {
+            return Ok(Default::default());
+        }
+        let (ids, codes, urls) = targets.iter().fold((Vec::new(), Vec::new(), Vec::new()), |mut all, (id, code, url)| {
+            all.0.push(id.as_str()); all.1.push(code.as_str()); all.2.push(url.as_str()); all
+        });
+        let states = sqlx::query_as::<_, (String, bool)>(
+            "SELECT target.id, bool_or(job.stage = 'success')
+             FROM unnest($1::text[], $2::text[], $3::text[]) AS target(id, code, url)
+             JOIN collect_metadata_snapshots snap ON snap.code = target.code
+             JOIN collect_metadata_batch_rows job ON job.snapshot_id = snap.id
+             WHERE job.stage IN ('success','partial')
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements(snap.document->'sources') AS source
+                   WHERE source->>'provider' = 'Emby' AND source->>'url' = target.url)
+             GROUP BY target.id",
+        ).bind(ids).bind(codes).bind(urls).fetch_all(&self.pool).await
+         .map_err(|_| "无法读取 Emby 刮削状态。")?;
+        Ok(states.into_iter().collect())
+    }
+
+    pub(crate) async fn emby_series_children(
+        &self,
+        code: &str,
+        url: &str,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        let ids = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT child->>'Id' FROM collect_metadata_snapshots snap
+             JOIN collect_metadata_batch_rows job ON job.snapshot_id = snap.id AND job.stage = 'success'
+             CROSS JOIN LATERAL jsonb_array_elements(snap.document->'sources') AS source
+             CROSS JOIN LATERAL jsonb_array_elements(source->'data'->'children') AS child
+             WHERE snap.code = $1 AND source->>'provider' = 'Emby' AND source->>'url' = $2
+               AND source->'data'->'item'->>'Type' = 'Series' AND child->>'Type' = 'Episode' AND child->>'Id' IS NOT NULL",
+        ).bind(code).bind(url).fetch_all(&self.pool).await
+         .map_err(|_| "无法读取 Emby 分集刮削状态。")?;
+        Ok(ids.into_iter().collect())
+    }
+
+
     pub(crate) async fn create_batch(
         &self,
         items: Vec<BatchItemInput>,

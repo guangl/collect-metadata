@@ -445,7 +445,9 @@ describe("设置", () => {
     fireEvent.click(screen.getByLabelText("预告片与先导预告"));
     fireEvent.click(screen.getByLabelText("主题视频", { exact: true }));
     fireEvent.click(screen.getByLabelText("简介与宣传语", { exact: true }));
-    expect(screen.getByText("寄生虫 (2019)-7/TMDB-movie-496243-metadata.json")).toBeTruthy();
+    click("剧名＋S01E03");
+    expect(screen.getByText(/星际牛仔 S01E03-metadata\.json$/)).toBeTruthy();
+    expect(screen.getByText("batch-3/寄生虫 (2019)-7/TMDB-movie-496243-metadata.json")).toBeTruthy();
     click("保存输出设置");
     await screen.findByText("已保存，设置应用于新的刮削任务。");
     const sent = calls.mock.calls.find(([route, options]) => route === "/api/settings/output" && options?.method === "POST");

@@ -39,6 +39,7 @@ pub struct OutputOptions {
     emby_paths: Vec<PathMapping>,
     pub(super) directory_template: String,
     pub(super) filename_prefix: String,
+    pub(super) episode_template: String,
     pub(super) metadata: bool,
     pub(super) synopsis: bool,
     pub(super) credits: bool,
@@ -64,6 +65,7 @@ impl Default for OutputOptions {
             emby_paths: Vec::new(),
             directory_template: super::naming::DEFAULT_WORK_NAME.to_owned(),
             filename_prefix: String::new(),
+            episode_template: String::new(),
             metadata: true,
             synopsis: true,
             credits: true,
@@ -171,6 +173,7 @@ impl OutputSettings {
         options.directory = options.directory.trim().to_owned();
         options.directory_template = options.directory_template.trim().to_owned();
         options.filename_prefix = options.filename_prefix.trim().to_owned();
+        options.episode_template = options.episode_template.trim().to_owned();
         PathMapping::validate(
             &mut options.emby_paths,
             self.root.is_some(),
@@ -178,6 +181,7 @@ impl OutputSettings {
         )?;
         if !super::naming::validate(&options.directory_template)
             || !super::naming::validate(&options.filename_prefix)
+            || !super::naming::validate(&options.episode_template)
         {
             return Err("命名中只能使用普通字符及受支持的占位符，长度最多 160 字节。".into());
         }

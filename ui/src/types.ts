@@ -26,6 +26,7 @@ export interface OutputOptions {
   emby_paths: { server: string; local: string }[];
   directory_template: string;
   filename_prefix: string;
+  episode_template?: string;
   metadata: boolean;
   synopsis: boolean;
   credits: boolean;

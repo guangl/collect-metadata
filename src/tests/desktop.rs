@@ -67,7 +67,7 @@ async fn desktop_commands_work_without_a_database_and_keep_preferences() {
         .await
         .is_err()
     );
-    assert!(lookup(state(), "../".into()).await.is_err());
+    assert!(Box::pin(lookup(state(), "../".into())).await.is_err());
     let search_error = search_media(state(), MediaKind::Movie, " ".into())
         .await
         .err()
@@ -83,7 +83,7 @@ async fn desktop_commands_work_without_a_database_and_keep_preferences() {
             .is_err()
     );
     assert!(
-        collect_media(state(), MediaKind::Av, MediaProvider::Tmdb, "10".into())
+        Box::pin(collect_media(state(), MediaKind::Av, MediaProvider::Tmdb, "10".into()))
             .await
             .is_err()
     );

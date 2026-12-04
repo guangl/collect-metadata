@@ -25,7 +25,7 @@ pub use folder::{
     preview_folder,
 };
 #[cfg(feature = "local-folder")]
-pub use folder::{scan_folder_paths, scan_native_folder};
+pub use folder::{preview_native_open_folder, scan_folder_paths, scan_native_folder};
 #[cfg(feature = "web")]
 pub use mounted::{browse_mounted_folders, scan_mounted_folder};
 pub use writeback::WritebackPreview;

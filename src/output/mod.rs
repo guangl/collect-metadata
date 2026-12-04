@@ -148,7 +148,7 @@ pub(crate) async fn prepare(
     } else {
         format!("{name}-r{revision}")
     });
-    let file_names = names.files(&plan.options.filename_prefix);
+    let file_names = names.files(&plan.options.filename_prefix, &plan.options.episode_template);
     let temporary = tempfile::Builder::new()
         .prefix(".collect-metadata-")
         .tempdir_in(&parent)
