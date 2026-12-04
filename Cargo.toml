@@ -3,13 +3,14 @@ name = "collect-metadata"
 version = "0.12.2"
 license = "Apache-2.0"
 edition = "2024"
-default-run = "collect-metadata"
+default-run = "collect-metadata-web"
 
 [features]
-default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener"]
+default = ["web"]
+local-folder = []
+desktop = ["local-folder", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
-web = ["dep:axum", "dep:jiff", "tokio/net", "tokio/rt-multi-thread"]
+web = ["dep:tower-http", "dep:axum", "dep:jiff", "tokio/net", "tokio/rt-multi-thread"]
 
 [[bin]]
 name = "collect-metadata"
@@ -22,6 +23,7 @@ path = "src/bin/collect-metadata-web.rs"
 required-features = ["web"]
 
 [dependencies]
+tower-http = { version = "0.6", features = ["fs"], optional = true }
 axum = { version = "0.8", optional = true }
 base64 = "0.23"
 cap-std = "4"

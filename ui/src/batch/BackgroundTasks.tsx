@@ -142,7 +142,7 @@ export function BackgroundTasks({ active, storage, selected, setSelected, onConf
         {!summaries.length && !error && (selected === null || !listLoaded) && <p className="catalog-empty" role="status">{
           !listLoaded ? "正在读取后台批次…" : "暂无后台任务。提交刮削后，可以在这里查看进度。"
         }</p>}
-        {summaries.length > 0 && <div className="my-3 flex flex-wrap items-end gap-2">
+        {summaries.length > 0 && <div className="mb-4 flex flex-wrap items-end gap-2 border-b border-line pb-4">
           <label className="grid w-full max-w-3xl min-w-0 gap-2 text-sm text-muted">已提交批次
             <select className="field w-full" value={selected ?? ""} onChange={(event) => setSelected(Number(event.target.value))}>
               {selected !== null && !summaries.some((batch) => batch.id === selected) &&
@@ -158,6 +158,17 @@ export function BackgroundTasks({ active, storage, selected, setSelected, onConf
         {selected !== null && !view && !pollError && listLoaded &&
           <p className="muted" role="status">正在读取批次 #{selected}…</p>}
         {view && rows.length > 0 && <>
+          <div className="queue-progress">
+            <div className="section-heading">
+              <h2>采集进度</h2>
+              <span className="muted">批次 #{selected}</span>
+              <span aria-live="polite">已结束 {ended} / {rows.length}
+                {running > 0 && " · 处理中 " + running}
+                {waiting > 0 && " · 待选择 " + waiting}
+              </span>
+            </div>
+            <progress value={ended} max={rows.length} aria-label="批次采集进度" />
+          </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <strong className="batch-state" data-status={view.status}>
               {view.status === "running" && !unfinished ? "已结束" : batchLabels[view.status]}
@@ -178,17 +189,6 @@ export function BackgroundTasks({ active, storage, selected, setSelected, onConf
             <button className="secondary" type="button" disabled={busy}
               onClick={() => setConfirmCancel(false)}>返回</button>
           </div>}
-          <div className="mb-4 mt-5 [&_progress]:block [&_progress]:h-2.5 [&_progress]:w-full">
-            <div className="section-heading">
-              <h2>采集进度</h2>
-              <span className="muted">批次 #{selected}</span>
-              <span aria-live="polite">已结束 {ended} / {rows.length}
-                {running > 0 && " · 处理中 " + running}
-                {waiting > 0 && " · 待选择 " + waiting}
-              </span>
-            </div>
-            <progress value={ended} max={rows.length} aria-label="批次采集进度" />
-          </div>
           {status !== "cancelled" && rows.some((row) => row.writeback === "ready" || row.writeback === "failed") &&
             <button className="secondary" type="button" disabled={busy}
               onClick={() => setWriteback({ row: null, title: "此批次待写回的资料" })}>预览批次写回</button>}

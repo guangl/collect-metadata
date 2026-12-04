@@ -3,7 +3,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 
 export function Tabs({ label, tabs, className = "", initialTab }: {
   label: string;
-  tabs: { id: string; label: string; content: ReactNode; retain?: boolean; panelFocusable?: boolean }[];
+  tabs: { id: string; label: string; count?: number; content: ReactNode; retain?: boolean; panelFocusable?: boolean }[];
   className?: string;
   initialTab?: string;
 }) {
@@ -33,8 +33,11 @@ export function Tabs({ label, tabs, className = "", initialTab }: {
   return <div className={`tab-view min-w-0 ${className}`}>
     <div className="tab-strip" role="tablist" aria-label={label}>
       {tabs.map((tab, index) => <button className="tab-button" type="button" key={tab.id} id={`${prefix}-tab-${index}`}
-        role="tab" aria-selected={tab.id === active} aria-controls={`${prefix}-panel-${index}`}
-        tabIndex={tab.id === active ? 0 : -1} onClick={() => select(tab.id)} onKeyDown={(event) => move(event, index)}>{tab.label}</button>)}
+        role="tab" aria-description={tab.count === undefined ? undefined : `${tab.count} 部作品`}
+        aria-selected={tab.id === active} aria-controls={`${prefix}-panel-${index}`}
+        tabIndex={tab.id === active ? 0 : -1} onClick={() => select(tab.id)} onKeyDown={(event) => move(event, index)}>{tab.label}
+        {tab.count !== undefined && <span className="tab-count" aria-hidden="true">{tab.count}</span>}
+      </button>)}
     </div>
     {tabs.map((tab, index) => <div key={tab.id} role="tabpanel" id={`${prefix}-panel-${index}`}
       aria-labelledby={`${prefix}-tab-${index}`} hidden={tab.id !== active}

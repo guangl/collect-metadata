@@ -778,8 +778,8 @@ async fn verify_web_routes(test_url: Url) {
 
     for route in [
         "/",
-        "/app.js",
-        "/style.css",
+        "/gpui/start.js",
+        "/gpui/window.css",
         "/icon.png",
         "/tmdb-logo.svg",
         "/healthz",

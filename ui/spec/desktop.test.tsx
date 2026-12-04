@@ -102,3 +102,35 @@ it("preserves native commands and payloads for both credential providers", async
     ["bangumi_status"], ["test_bangumi", { credential: null }], ["save_bangumi", { credential: "fixture" }],
   ]);
 });
+
+it("previews a folder and scrapes it locally without Emby or PostgreSQL", async () => {
+  vi.resetModules();
+  const paths = ["动画/剧集 S01E01.mkv", "动画/剧集 S01E02.mkv"];
+  const selection = { folder: "动画", paths,
+    preview: { works: [{ kind: "series", query: "剧集", file_count: 2, source_files: paths }],
+      files: 2, skipped: 1, unrecognized: [] } };
+  const invoke = vi.fn(async (command: string) => {
+    switch (command) {
+      case "ai_status": case "storage_configured": return false;
+      case "emby_catalog": return null;
+      case "choose_media_folder": return selection;
+      case "scrape_folder_work": return { stage: "success", candidates: null, result: null, message: null,
+        output: { written: 2, failed: 0, directory: "导出/剧集", message: null } };
+      default: throw new Error(command);
+    }
+  });
+  window.__TAURI__ = { core: { invoke } };
+  const { App } = await import("../src/main");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "选择媒体文件夹" }));
+  await screen.findByRole("region", { name: "文件夹作品" });
+  expect(screen.getByTitle("剧集")).toBeTruthy();
+  expect(screen.getByText("识别到 1 部作品，关联 2 个文件，跳过 1 个文件。")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "开始刮削元数据" }));
+  await screen.findByText("已处理 1 / 1 部作品");
+  expect(screen.getByText("导出/剧集")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("scrape_folder_work", {
+    batch: expect.any(Number), row: 1, paths, candidate: null,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("create_folder_batch", expect.anything());
+});

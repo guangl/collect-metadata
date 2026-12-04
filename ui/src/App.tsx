@@ -11,7 +11,7 @@ import { WorkspaceHeader, type View } from "./WorkspaceHeader";
 
 function About({ onError }: { onError: (message: string) => void }) {
   return (
-    <section aria-labelledby="about-title">
+    <section className="max-w-form-page" aria-labelledby="about-title">
       <div className="page-heading">
         <h1 id="about-title">关于 Collect Metadata</h1>
         <p>为媒体库批量采集、整理并导出元数据。</p>
@@ -69,7 +69,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen">
+    <div className="workspace-shell">
       <WorkspaceHeader view={view} setView={navigate} storage={storage} openStorage={() => openSettings("storage")} />
       <main className="min-w-0">
         {notice && <div className="mx-auto max-w-workspace px-gutter pt-3 text-sm text-accent [overflow-wrap:anywhere] data-[kind=error]:text-danger" role={notice.kind === "error" ? "alert" : "status"} data-kind={notice.kind}>
@@ -78,7 +78,7 @@ export function App() {
             onClick={() => openBatch(noticeBatch)}>查看批次 #{noticeBatch}</button>}
           {notice.kind === "error" && <button type="button" className="ms-2 underline" onClick={() => openSettings("diagnostics")}>日志与排查</button>}
         </div>}
-        <div className="mx-auto max-w-workspace px-gutter pb-14 pt-6 sm:pt-9 lg:pt-12">
+        <div className="mx-auto max-w-workspace px-gutter pb-14 pt-5 sm:pt-7 lg:pt-9">
           <div hidden={view !== "batch"}><Batch key={databaseVersion} active={view === "batch"} storage={storage}
             folderSelection={folderSelection} setFolderSelection={setFolderSelection} onConfigure={() => openSettings("storage")}
             onConfigureEmby={() => openSettings("emby")}

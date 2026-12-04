@@ -28,12 +28,13 @@ jobs:
           import { readFileSync } from 'node:fs';
           import { execFileSync } from 'node:child_process';
           const tag = process.env.GITHUB_REF_NAME;
-          const config = JSON.parse(readFileSync('tauri.conf.json', 'utf8'));
+          const config = JSON.parse(readFileSync('gpui/tauri.conf.json', 'utf8'));
           const npm = JSON.parse(readFileSync('package.json', 'utf8'));
           const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
           const { packages } = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' }));
           const rust = packages.find(({ name }) => name === 'collect-metadata');
-          if (!/^v\d+\.\d+\.\d+$/.test(tag) || ![config.version, npm.version, lock.version, lock.packages[""].version, rust?.version].every((v) => `v${v}` === tag)) {
+          const gpui = JSON.parse(execFileSync('cargo', ['metadata', '--manifest-path', 'gpui/Cargo.toml', '--locked', '--no-deps', '--format-version', '1'], { encoding: 'utf8' })).packages[0];
+          if (!/^v\d+\.\d+\.\d+$/.test(tag) || ![config.version, npm.version, lock.version, lock.packages[""].version, rust?.version, gpui.version].every((v) => `v${v}` === tag)) {
             throw new Error(`Tag ${tag} must match the Tauri, npm and Cargo versions`);
           }
           JS
@@ -83,7 +84,7 @@ jobs:
           if [[ "$TARGET" == aarch64-apple-darwin ]]; then
             export APPLE_SIGNING_IDENTITY=-
           fi
-          npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" --ci
+          npm run desktop:bundle -- "$TARGET" "$BUNDLE"
       - name: Stage release asset
         env:
           TARGET: ${{ matrix.target }}
@@ -91,13 +92,13 @@ jobs:
           ASSET: ${{ matrix.asset }}
         run: |
           shopt -s nullglob
-          artifacts=(target/"$TARGET"/release/bundle/"$BUNDLE"/*."${ASSET##*.}")
+          artifacts=(target/gpui-bundle/"$TARGET"/release/bundle/"$BUNDLE"/*."${ASSET##*.}")
           if [[ ${#artifacts[@]} != 1 ]]; then
             echo "Expected one $BUNDLE installer; found ${#artifacts[@]}" >&2
             exit 1
           fi
           if [[ "$TARGET" == aarch64-apple-darwin ]]; then
-            [[ "$(lipo -archs "target/$TARGET/release/collect-metadata")" == arm64 ]]
+            [[ "$(lipo -archs "target/gpui-bundle/$TARGET/release/collect-metadata")" == arm64 ]]
             hdiutil verify "${artifacts[0]}"
           fi
           mkdir release-assets

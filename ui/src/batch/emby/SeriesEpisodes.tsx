@@ -77,7 +77,7 @@ export function EmbySeriesEpisodes({ id, missingEpisodeIds, onOpen }: {
           key={item.number ?? "unassigned"} aria-pressed={position === index}
           title={item.title ?? undefined} onClick={() => setSelectedSeason(position)}>{seasonLabel(item)}</button>)}
       </div>
-      {season.episodes.length ? <ol className="grid gap-1">
+      {season.episodes.length ? <ol className="season-episode-grid">
         {season.episodes.map((episode) => <li key={episode.id}>
           <button type="button" className="episode-preview"
             onClick={(event) => onOpen(episode, season, event.currentTarget)}>

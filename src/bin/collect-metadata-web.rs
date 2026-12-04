@@ -1,16 +1,8 @@
-#[path = "collect-metadata-web/batches.rs"]
-mod batches;
 mod config;
-#[path = "collect-metadata-web/emby.rs"]
-mod emby;
-#[path = "collect-metadata-web/errors.rs"]
-mod errors;
+#[path = "collect-metadata-web/api.rs"]
+mod api;
 #[path = "collect-metadata-web/media_arrival.rs"]
 mod media_arrival;
-#[path = "collect-metadata-web/metadata.rs"]
-mod metadata;
-#[path = "collect-metadata-web/settings.rs"]
-mod settings;
 
 #[cfg(test)]
 #[path = "../tests/web.rs"]
@@ -110,32 +102,40 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 
 fn router(collector: Arc<Collector>) -> Router {
     let was_ready = Arc::new(AtomicBool::new(true));
+    let assets = env::var_os("GPUI_WEB_DIST")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("gpui/target/web"));
     Router::new()
-        .route("/", get(index))
-        .route(
-            "/style.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../../dist/style.css"),
+        .route("/", get(gpui_index))
+        .nest(
+            "/gpui",
+            Router::new()
+                .route(
+                    "/start.js",
+                    get(|| async {
+                        (
+                            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                            include_str!("../../gpui/web/start.js"),
+                        )
+                    }),
                 )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../dist/app.js"),
+                .route(
+                    "/window.css",
+                    get(|| async {
+                        (
+                            [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                            include_str!("../../gpui/web/window.css"),
+                        )
+                    }),
                 )
-            }),
+                .fallback_service(tower_http::services::ServeDir::new(assets).precompressed_gzip()),
         )
         .route(
             "/icon.png",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "image/png")],
-                    include_bytes!("../../dist/icon.png").as_slice(),
+                    include_bytes!("../../ui/public/icon.png").as_slice(),
                 )
             }),
         )
@@ -144,31 +144,28 @@ fn router(collector: Arc<Collector>) -> Router {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "image/svg+xml")],
-                    include_str!("../../dist/tmdb-logo.svg"),
+                    include_str!("../../ui/public/tmdb-logo.svg"),
                 )
             }),
         )
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/readyz", get(move |state| readiness(state, was_ready)))
-        .merge(settings::routes())
-        .merge(emby::routes())
-        .merge(metadata::routes())
-        .merge(batches::routes())
+        .merge(api::routes())
         .fallback(|| async { StatusCode::NOT_FOUND })
-        .layer(middleware::from_fn(errors::api_diagnostics))
+        .layer(middleware::from_fn(api::api_diagnostics))
         .with_state(collector)
 }
 
-async fn index() -> impl IntoResponse {
+async fn gpui_index() -> impl IntoResponse {
     (
         [
+            (header::REFERRER_POLICY, "no-referrer"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'self'; img-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
             ),
-            (header::REFERRER_POLICY, "no-referrer"),
         ],
-        Html(include_str!("../../dist/index.html")),
+        Html(include_str!("../../gpui/web/index.html")),
     )
 }
 

@@ -20,22 +20,22 @@ export function WorkspaceHeader({ view, setView, storage, openStorage }: {
 }) {
   const [theme, setTheme] = useTheme();
   return (
-    <header className="border-b border-line bg-header">
-      <div className="mx-auto grid max-w-workspace grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-gutter py-3 lg:grid-cols-[1fr_auto_1fr] lg:gap-4">
-        <button className="inline-flex min-h-11 min-w-0 items-center gap-2 justify-self-start text-start text-sm leading-tight" type="button" onClick={() => setView("batch")}>
+    <header className="workspace-rail">
+      <div className="rail-inner">
+        <button className="brand-button" type="button" onClick={() => setView("batch")}>
           <img className="size-7 shrink-0 rounded-lg sm:size-[34px]" src="./icon.png" alt="" width="34" height="34" />
           <span>Collect <strong>Metadata</strong></span>
         </button>
-        <nav className="col-span-full row-start-2 flex flex-wrap gap-1 lg:col-auto lg:row-auto lg:flex-nowrap" aria-label="工作区">
+        <nav className="workspace-nav" aria-label="工作区">
           {entries.map(({ name, label, icon }) => (
-            <button type="button" className="nav-button grow whitespace-nowrap px-1 text-[13px] sm:px-3 sm:text-sm lg:grow-0" aria-current={view === name ? "page" : undefined}
+            <button type="button" className="nav-button" aria-current={view === name ? "page" : undefined}
               key={name} onClick={() => setView(name)}>
               <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>{label}
             </button>
           ))}
         </nav>
-        <div className="flex items-center justify-self-end gap-2">
+        <div className="rail-controls">
           <button type="button" className="storage" data-status={storage} title={storageLabels[storage]}
             aria-label={"打开设置，" + storageLabels[storage]} onClick={openStorage}>
             <span className="storage-dot" aria-hidden="true" />

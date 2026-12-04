@@ -24,7 +24,7 @@ pub use folder::{
     FolderBatchResult, FolderPreview, FolderSelection, FolderWorkPreview, MAX_FOLDER_FILES,
     preview_folder,
 };
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub use folder::{scan_folder_paths, scan_native_folder};
 #[cfg(feature = "web")]
 pub use mounted::{browse_mounted_folders, scan_mounted_folder};
@@ -66,7 +66,7 @@ pub enum BatchAction {
     RetryFailed,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 #[derive(Serialize)]
 pub struct FolderWorkResult {
     stage: &'static str,
@@ -226,7 +226,7 @@ impl Outcome {
 }
 
 impl Collector {
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "local-folder")]
     pub async fn scrape_folder_work(
         &self,
         batch: i64,

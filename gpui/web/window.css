@@ -1,0 +1,2 @@
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f5f7f1; }
+#loading { position: absolute; inset: 1rem auto auto 1rem; font: 1rem system-ui, sans-serif; }

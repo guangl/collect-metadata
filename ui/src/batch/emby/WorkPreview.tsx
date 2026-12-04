@@ -161,7 +161,7 @@ export function EmbyWorkPreviewDialog({ work, library, missingEpisodeIds, onClos
     onOpenBatch(id);
   }
 
-  return <dialog className="work-preview" aria-labelledby={selected ? episodeTitle : title} ref={dialog}
+  return <dialog className="work-preview media-detail" aria-labelledby={selected ? episodeTitle : title} ref={dialog}
     onCancel={(event) => { event.preventDefault(); close(); }}
     onPointerDown={(event) => { pressedBackdrop.current = clickedBackdrop(event); }}
     onClick={(event) => {
@@ -174,6 +174,9 @@ export function EmbyWorkPreviewDialog({ work, library, missingEpisodeIds, onClos
     </div>
     <div hidden={!!selected}>
       <div className="work-hero emby-work-hero">
+        {work.backdrop && <div className="work-backdrop emby-backdrop" aria-hidden="true">
+          <EmbyArtwork id={work.id} tag={work.backdrop} image="backdrop" eager />
+        </div>}
         <div className="detail-poster"><EmbyArtwork id={work.id} tag={work.poster} image="poster" eager /></div>
         <div className="movie-intro">
           <p className="work-context">媒体库 · {library}</p>

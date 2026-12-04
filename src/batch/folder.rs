@@ -85,7 +85,7 @@ fn folder_preview(paths: Vec<String>, include_sources: bool) -> Result<FolderPre
     })
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub fn scan_folder_paths(root: &std::path::Path) -> Result<Vec<String>, String> {
     let directory = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
         .map_err(|_| "无法打开所选目录，请检查挂载和读取权限。")?;
@@ -96,7 +96,7 @@ pub fn scan_folder_paths(root: &std::path::Path) -> Result<Vec<String>, String> 
     scan_open_folder(&directory, name)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(feature = "local-folder")]
 pub fn scan_native_folder(root: &std::path::Path) -> Result<FolderSelection, String> {
     FolderSelection::new(
         root.to_string_lossy().into_owned(),
@@ -105,7 +105,7 @@ pub fn scan_native_folder(root: &std::path::Path) -> Result<FolderSelection, Str
     )
 }
 
-#[cfg(any(feature = "desktop", feature = "web"))]
+#[cfg(any(feature = "local-folder", feature = "web"))]
 pub(super) fn scan_open_folder(root: &cap_std::fs::Dir, name: &str) -> Result<Vec<String>, String> {
     let mut directories = vec![(std::path::PathBuf::from("."), name.to_owned())];
     let mut paths = Vec::new();
