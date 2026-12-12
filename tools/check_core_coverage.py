@@ -1,4 +1,5 @@
-"""Enforce the line coverage target for the automatic Emby metadata workflow."""
+"""Enforce the line coverage target for the automatic Emby metadata workflow.
+"""
 
 import argparse
 import json
@@ -25,7 +26,9 @@ CORE_FILES = (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path, help="JSON report from cargo llvm-cov")
+    parser.add_argument(
+        "report", type=Path, help="JSON report from cargo llvm-cov"
+    )
     args = parser.parse_args()
     report = json.loads(args.report.read_text(encoding="utf-8"))
     root = Path(__file__).resolve().parent.parent
@@ -45,13 +48,21 @@ def main():
         lines = results.get(path)
         if lines is None or lines["count"] == 0:
             parser.error(f"no executable lines reported for {path}")
-        print(f'{lines["covered"]:5}/{lines["count"]:<5} {lines["percent"]:6.2f}%  {path}')
+        print(
+            f'{lines["covered"]:5}/{lines["count"]:<5} '
+            f'{lines["percent"]:6.2f}%  {path}'
+        )
         covered += lines["covered"]
         total += lines["count"]
 
-    print(f"{covered:5}/{total:<5} {100 * covered / total:6.2f}%  core line coverage")
+    print(
+        f"{covered:5}/{total:<5} "
+        f"{100 * covered / total:6.2f}%  core line coverage"
+    )
     if covered * 100 < MINIMUM_PERCENT * total:
-        parser.exit(1, f"Core line coverage must be at least {MINIMUM_PERCENT}%.\n")
+        parser.exit(
+            1, f"Core line coverage must be at least {MINIMUM_PERCENT}%.\n"
+        )
 
 
 if __name__ == "__main__":
